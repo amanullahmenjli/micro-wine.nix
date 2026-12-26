@@ -1,4 +1,4 @@
-{ lib, reg, ... }:
+{ config, lib, reg, ... }:
 
 let
   inherit (lib) mkOption types;
@@ -24,7 +24,7 @@ in
 
   config.registry = {
     # 32-bit programs look for classes under Wow6432Node
-    HKLM.Software.Wow6432Node.Classes = reg.link "HKLM\\Software\\Classes\\Wow6432Node";
+    HKLM.Software.Wow6432Node = lib.mkIf config.wine.enable32Bit { Classes = reg.link "HKLM\\Software\\Classes\\Wow6432Node"; };
 
     HKLM.System.CurrentControlSet.Control."Session Manager".Environment = lib.mapAttrs (_: lib.mkDefault) {
       ComSpec = reg.expand "%SystemRoot%\\system32\\cmd.exe";

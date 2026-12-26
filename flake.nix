@@ -19,6 +19,7 @@
         wine-minimal = pkgs.callPackage ./pkgs/wine-minimal.nix { wine = pkgs.callPackage ./pkgs/wine.nix { }; };
       });
 
-      checks = forAll (pkgs: import ./tests { inherit pkgs; microWine = self.lib.${pkgs.stdenv.hostPlatform.system}; });
+      checks = forAll (pkgs: import ./tests { inherit pkgs; microWine = self.lib.${pkgs.stdenv.hostPlatform.system}; }
+        // { inherit (self.packages.${pkgs.stdenv.hostPlatform.system}) wine-minimal; });
     };
 }

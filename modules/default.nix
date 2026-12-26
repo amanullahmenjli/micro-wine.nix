@@ -31,6 +31,7 @@ in
       ''
         python3 -I ${../runtime/template.py} ${pkgs.writeText "${config.pname}-spec.json" (builtins.toJSON {
           inherit (config) program registry;
+          inherit (config.wine) enable32Bit;
           files = lib.mapAttrs (_: f: { inherit (f) mode bind type; source = if f.source == null then null else "${f.source}"; }) config.files;
           user = if config.user.fromHost then null else config.user.name;
         })} "$out"

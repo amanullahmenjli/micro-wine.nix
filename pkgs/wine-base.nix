@@ -8,13 +8,12 @@
     "ole32.dll" "oleaut32.dll" "combase.dll" "coml2.dll" "setupapi.dll" "cfgmgr32.dll" "winspool.drv"
     # cryptography and network
     "bcrypt.dll" "bcryptprimitives.dll" "cryptbase.dll" "crypt32.dll" "ncrypt.dll" "rsaenh.dll" "ws2_32.dll" "dnsapi.dll" "iphlpapi.dll" "nsi.dll" "wininet.dll"
-    # small programs: a shell, and what scripts expect
-    "cmd.exe" "reg.exe" "start.exe" "rundll32.exe"
   ];
+  # runs 32-bit programs, for which `modules` are also there in 32 bits (Wine starts them with start.exe)
+  wow64 = [ "start.exe" "wow64.dll" "wow64cpu.dll" "wow64win.dll" ];
   modules64 = [
-    # runs 32-bit programs in a 64-bit Wine
-    "wow64.dll" "wow64cpu.dll" "wow64win.dll"
-    # Wine's own start-up and services
+    # Wine's own start-up and services. shell32 (9 MB, mostly icons) is here because wineboot asks it
+    # for the user's folders, which become %APPDATA% and the like; start.exe needs it as well.
     "wineboot.exe" "services.exe" "svchost.exe" "plugplay.exe" "winedevice.exe" "explorer.exe" "conhost.exe" "wevtsvc.dll" "shell32.dll"
     "ntoskrnl.exe" "mountmgr.sys" "nsiproxy.sys" "ndis.sys" "winebus.sys" "winehid.sys" "hidclass.sys" "hidparse.sys"
   ];

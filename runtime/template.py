@@ -240,6 +240,27 @@ def registry(spec, out):
             f.write("\n".join(lines) + "\n")
 
 
+# --- the program
+
+
+def needs_32_bits(path):
+    """Whether a Windows program only runs as a 32-bit one."""
+    with open(path, "rb") as f:
+        data = f.read()
+    number = lambda at, size: int.from_bytes(data[at : at + size], "little")
+    pe = number(60, 4)
+    if data[:2] != b"MZ" or data[pe : pe + 4] != b"PE\0\0" or number(pe + 4, 2) != 0x14C:
+        return False
+    # .NET programs have the 32-bit form too, but run in 64 bits unless they say otherwise
+    clr, sections = number(pe + 24 + 96 + 14 * 8, 4), pe + 24 + number(pe + 20, 2)
+    for at in range(sections, sections + 40 * number(pe + 6, 2), 40):
+        start = number(at + 12, 4)
+        if clr and start <= clr < start + number(at + 16, 4):
+            flags = number(number(at + 20, 4) + clr - start + 16, 4)
+            return flags & 3 != 1  # IL only, and 32 bits not required
+    return True
+
+
 # ---
 
 
@@ -265,6 +286,8 @@ def main():
     program = drive.find(names)
     if not bound and not os.path.isfile(program):
         fail(f"program \"{spec['program']}\" isn't on the C: drive: is it in `files`?")
+    if not bound and not spec["enable32Bit"] and needs_32_bits(program):
+        fail(f"program \"{spec['program']}\" is a 32-bit program: set wine.enable32Bit = true")
 
     registry(spec["registry"], prefix)
     dos = os.path.join(prefix, "dosdevices")

@@ -4,7 +4,7 @@
 let
   inherit (pkgs) lib;
   inherit (microWine) reg;
-  cmd = module: microWine.mkApp { imports = [ module ]; pname = lib.mkDefault "cmd"; version = "1"; program = lib.mkDefault "windows/system32/cmd.exe"; };
+  cmd = module: microWine.mkApp { imports = [ module ]; pname = lib.mkDefault "cmd"; version = "1"; program = lib.mkDefault "windows/system32/cmd.exe"; wine.modules = [ "cmd.exe" "reg.exe" ]; };
 
   test = name: packages: script: pkgs.runCommandLocal "micro-wine-test-${name}" { nativeBuildInputs = packages; } ''
     export HOME=$PWD/home TMPDIR=$PWD/tmp; mkdir home tmp
@@ -76,7 +76,7 @@ time.sleep(5); os.killpg(p.pid, signal.SIGINT); print(p.wait(10))')"
         "copied/Data".source = ./app/Data;
       };
     })
-    (cmd { pname = "bat"; program = "app/run.bat"; files."app" = ./app; })
+    (microWine.mkApp { pname = "bat"; version = "1"; program = "app/run.bat"; files."app" = ./app; })
   ] ''
     is "a linked file" "from the package" "$(cmd /c 'type c:\app\read.txt' | text)"
     is "a linked file can't be changed" "from the package" "$(cmd /c 'echo x>c:\app\Read.txt & type c:\app\Read.txt' 2>/dev/null | text)"
@@ -110,6 +110,7 @@ time.sleep(5); os.killpg(p.pid, signal.SIGINT); print(p.wait(10))')"
         HKCR.".tst"."@" = "test";
         HKLM.Software.Classes.Wow6432Node.CLSID.x."@" = "class";
       };
+      wine.enable32Bit = true;
     })
   ] ''
     value() { cmd /c "reg query $1 /v $2" | text | sed -n "s/^ *$2 *REG_/REG_/p" | sed 's/  */ /g'; }
@@ -191,6 +192,20 @@ time.sleep(5); os.killpg(p.pid, signal.SIGINT); print(p.wait(10))')"
     is "XDG_DOCUMENTS_DIR" yes "$([ -f "docs/My App/Report.xls" ] && echo yes)"
   '';
 
+  bits = test "bits" [
+    (cmd { pname = "cmd32"; program = "windows/syswow64/cmd.exe"; wine.enable32Bit = true; wine.modules = [ "shell32.dll" ]; })
+    (cmd { pname = "both"; wine.enable32Bit = true; wine.modules = [ "shell32.dll" ]; })
+    (cmd { })
+  ] ''
+    is "a 32-bit program" x86 "$(cmd32 /c 'echo %PROCESSOR_ARCHITECTURE%' | text)"
+    is "a 64-bit one that starts a 32-bit one" x86 "$(both /c 'c:\windows\syswow64\cmd.exe /c echo %^PROCESSOR_ARCHITECTURE%' | text)"
+    is "nothing in 32 bits by default" no "$(cmd /c 'if exist c:\windows\syswow64 (echo yes) else echo no' | text)"
+  '';
+
+  no-32-bits = refuses "no-32-bits" "set wine.enable32Bit" {
+    program = "app/cmd.exe";
+    files."app/cmd.exe" = "${(cmd { wine.enable32Bit = true; }).wine}/lib/wine/i386-windows/cmd.exe";
+  };
   no-program = refuses "no-program" "isn't on the C: drive" { program = "app/none.exe"; files."app" = ./app; };
   no-source = refuses "no-source" "has no source" { files."app/none.txt".mode = "copy"; };
   bind-copy = refuses "bind-copy" "both `bind` and mode" { files."app" = { source = ./app; mode = "copy"; bind = "$HOME/x"; }; };

@@ -8,8 +8,9 @@ in
 {
   options.wine = {
     full = mkOption { type = types.bool; default = false; description = "Use all of Wine instead of the parts that are needed."; };
-    modules = list "More Windows files from Wine (DLLs, programs), for 32 and 64 bits.";
-    modules64 = list "More Windows files from Wine, for 64 bits only.";
+    enable32Bit = mkOption { type = types.bool; default = config.wine.full; defaultText = "wine.full"; description = "Run 32-bit programs too."; };
+    modules = list "More Windows files from Wine (DLLs, programs), also in 32 bits with `enable32Bit`.";
+    modules64 = list "More Windows files from Wine, only in 64 bits.";
     unixLibs = list "More of Wine's Unix libraries, without `.so`.";
     dylibs = list "More macOS libraries that come with Wine.";
     nls = list "More of Wine's language tables, without `.nls`.";
@@ -18,7 +19,8 @@ in
       description = "The Wine to use.";
       default = if config.wine.full then full else pkgs.callPackage ../pkgs/wine-minimal.nix {
         wine = full;
-        inherit (config.wine) modules modules64 unixLibs dylibs nls;
+        inherit (config.wine) enable32Bit;
+        parts = { inherit (config.wine) modules modules64 unixLibs dylibs nls; };
       };
       defaultText = "a small Wine with what the other options ask for";
     };
@@ -28,7 +30,9 @@ in
   # Wine's Windows files are files like any other: a package can add to them or replace one.
   config.files = {
     "windows/system32".source = lib.mkDefault "${config.wine.path}/lib/wine/x86_64-windows";
-    "windows/syswow64".source = lib.mkDefault "${config.wine.path}/lib/wine/i386-windows";
+    "windows/syswow64" = lib.mkIf config.wine.enable32Bit { source = lib.mkDefault "${config.wine.path}/lib/wine/i386-windows"; };
   };
+  # Wine starts batch files with these
+  config.wine.modules64 = lib.mkIf (builtins.match ".*[.]([bB][aA][tT]|[cC][mM][dD])" config.program != null) [ "start.exe" "cmd.exe" ];
   config.wine.path = lib.removeSuffix "/" "${config.wine.package}/${config.wine.package.root or ""}";
 }

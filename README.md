@@ -39,7 +39,8 @@ works too.
 | `registry` | the registry that each run starts with |
 | `user.name` | the Windows user (default `micro-wine`) |
 | `user.fromHost` | use the name of whoever runs it instead |
-| `wine.modules`, `wine.modules64`, `wine.unixLibs`, `wine.dylibs`, `wine.nls` | more parts of Wine |
+| `wine.enable32Bit` | run 32-bit programs (15 MB more); the build says so when `program` is one |
+| `wine.modules`, `wine.modules64`, `wine.unixLibs`, `wine.dylibs`, `wine.nls` | more parts of Wine, such as `"cmd.exe"` for a program that runs commands |
 | `wine.full` | all of Wine |
 
 ### files
