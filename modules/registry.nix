@@ -35,10 +35,11 @@ in
       TMP = reg.expand "%SystemRoot%\\temp";
     };
 
-    # Wine would add menu entries on the host, and open windows for a crash
-    HKCU.Software.Wine.DllOverrides = {
-      "winemenubuilder.exe" = lib.mkDefault "";
-      "winedbg.exe" = lib.mkDefault "";
-    };
+  };
+
+  # Wine would add menu entries on the host, and open windows for a crash
+  config.dlls = {
+    "winemenubuilder.exe" = lib.mkDefault "disabled";
+    "winedbg.exe" = lib.mkDefault "disabled";
   };
 }

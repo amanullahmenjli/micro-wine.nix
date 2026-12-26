@@ -240,25 +240,99 @@ def registry(spec, out):
             f.write("\n".join(lines) + "\n")
 
 
-# --- the program
+# --- programs and DLLs
 
 
-def needs_32_bits(path):
-    """Whether a Windows program only runs as a 32-bit one."""
-    with open(path, "rb") as f:
-        data = f.read()
-    number = lambda at, size: int.from_bytes(data[at : at + size], "little")
-    pe = number(60, 4)
-    if data[:2] != b"MZ" or data[pe : pe + 4] != b"PE\0\0" or number(pe + 4, 2) != 0x14C:
-        return False
-    # .NET programs have the 32-bit form too, but run in 64 bits unless they say otherwise
-    clr, sections = number(pe + 24 + 96 + 14 * 8, 4), pe + 24 + number(pe + 20, 2)
-    for at in range(sections, sections + 40 * number(pe + 6, 2), 40):
-        start = number(at + 12, 4)
-        if clr and start <= clr < start + number(at + 16, 4):
-            flags = number(number(at + 20, 4) + clr - start + 16, 4)
-            return flags & 3 != 1  # IL only, and 32 bits not required
-    return True
+class Module:
+    """What the headers of a Windows program or DLL say."""
+
+    def __init__(self, path):
+        with open(path, "rb") as f:
+            self.data = f.read()
+        pe = self.number(60, 4)
+        self.valid = self.data[:2] == b"MZ" and self.data[pe : pe + 4] == b"PE\0\0"
+        if not self.valid:
+            return
+        self.machine = {0x14C: "i386", 0x8664: "x86_64"}.get(self.number(pe + 4, 2))
+        self.is_dll = bool(self.number(pe + 22, 2) & 0x2000)
+        self.directories = pe + 24 + (112 if self.number(pe + 24, 2) == 0x20B else 96)
+        table = pe + 24 + self.number(pe + 20, 2)
+        self.sections = [[self.number(table + 40 * i + at, 4) for at in (12, 16, 20)] for i in range(self.number(pe + 6, 2))]
+
+    def number(self, at, size):
+        return int.from_bytes(self.data[at : at + size], "little")
+
+    def directory(self, index):
+        """The offset in the file of one of the header's tables, or None."""
+        return self.offset(self.number(self.directories + 8 * index, 4))
+
+    def offset(self, address):
+        for start, size, at in self.sections:
+            if address and start <= address < start + size:
+                return at + address - start
+        return None
+
+    def needs_32_bits(self):
+        if not self.valid or self.machine != "i386":
+            return False
+        # .NET programs have the 32-bit form too, but run in 64 bits unless they say otherwise
+        clr = self.directory(14)
+        return clr is None or self.number(clr + 16, 4) & 3 != 1  # IL only, and 32 bits not required
+
+    def imports(self):
+        """The DLLs that have to be there for this one to load."""
+        names, at = [], self.directory(1)
+        while at is not None and self.number(at + 12, 4):
+            name = self.offset(self.number(at + 12, 4))
+            if name is None:
+                break
+            names.append(self.data[name : self.data.index(b"\0", name)].decode("latin-1").lower())
+            at += 20
+        return names
+
+
+ARCHES = {"x86_64": ("system32", 64), "i386": ("syswow64", 32)}
+
+
+def place_dlls(drive, dlls, enable32Bit):
+    """Puts each DLL in the system folder of its kind; returns what was placed."""
+    placed = []
+    for name, files in dlls.items():
+        file = name.lower() if "." in name else name.lower() + ".dll"
+        seen = {}
+        for path in files:
+            module = Module(path) if os.path.isfile(path) else None
+            if module is None or not module.valid or not module.is_dll:
+                fail(f"dlls.\"{name}\": {path} isn't a Windows DLL")
+            if module.machine not in ARCHES:
+                fail(f"dlls.\"{name}\": {path} is for another kind of processor")
+            folder, bits = ARCHES[module.machine]
+            if module.machine in seen:
+                fail(f"dlls.\"{name}\" has two files for {bits} bits: {seen[module.machine]} and {path}")
+            if bits == 32 and not enable32Bit:
+                fail(f"dlls.\"{name}\": {path} is for 32-bit programs: set wine.enable32Bit = true, or leave it out")
+            seen[module.machine] = path
+            drive.place(f"windows/{folder}/{file}", source=path)
+            placed.append((name, module))
+    return placed
+
+
+def check_imports(drive, placed, wine):
+    for name, module in placed:
+        folder, bits = ARCHES[module.machine]
+        system = {n.lower() for n in os.listdir(drive.find(["windows", folder]))}
+        # (api-ms-win-... are only names, which Wine knows itself)
+        missing = [n for n in dict.fromkeys(module.imports()) if n not in system and not n.startswith(("api-ms-", "ext-ms-"))]
+        left_out = [n for n in missing if os.path.exists(os.path.join(wine, f"{module.machine}-windows", n))]
+        if left_out:
+            warn(f"dlls.\"{name}\" ({bits} bits) needs {', '.join(left_out)}, which the small Wine leaves out: add to wine.modules")
+        if len(left_out) < len(missing):
+            warn(f"dlls.\"{name}\" ({bits} bits) needs {', '.join(n for n in missing if n not in left_out)}, which Wine doesn't have: add to dlls or files")
+
+
+def warn(message):
+    # (a form that Nix shows even when it doesn't show what a build prints)
+    print("@nix " + json.dumps({"action": "msg", "level": 1, "msg": f"micro-wine: warning: {message}"}), file=sys.stderr)
 
 
 # ---
@@ -276,6 +350,7 @@ def main():
     # folders above first, so that a more specific path finds them in place
     for path, file in sorted(spec["files"].items(), key=lambda f: (len(drive.parts(f[0])), f[0])):
         drive.place(path, **file)
+    check_imports(drive, place_dlls(drive, spec["dlls"], spec["enable32Bit"]), spec["wine"])
     for path in ("windows/temp", "%APPDATA%", "%LOCALAPPDATA%"):
         names = drive.parts(path)
         if not any(tuple(n.lower() for n in names[:i]) in drive.binds for i in range(1, len(names) + 1)):
@@ -286,7 +361,7 @@ def main():
     program = drive.find(names)
     if not bound and not os.path.isfile(program):
         fail(f"program \"{spec['program']}\" isn't on the C: drive: is it in `files`?")
-    if not bound and not spec["enable32Bit"] and needs_32_bits(program):
+    if not bound and not spec["enable32Bit"] and Module(program).needs_32_bits():
         fail(f"program \"{spec['program']}\" is a 32-bit program: set wine.enable32Bit = true")
 
     registry(spec["registry"], prefix)

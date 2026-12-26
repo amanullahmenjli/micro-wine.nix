@@ -202,6 +202,44 @@ time.sleep(5); os.killpg(p.pid, signal.SIGINT); print(p.wait(10))')"
     is "nothing in 32 bits by default" no "$(cmd /c 'if exist c:\windows\syswow64 (echo yes) else echo no' | text)"
   '';
 
+  dlls = let
+    full = (cmd { wine.full = true; }).config.wine.fullPath + "/lib/wine";
+    template = module: (cmd module).template;
+    overrides = module: "${template module}/prefix/user.reg";
+  in test "dlls" [ (cmd { pname = "off"; dlls.shell32 = "disabled"; }) (cmd { }) ] ''
+    has() { is "$1" 1 "$(grep -cxF "$2" "$3" || true)"; }
+    both=${template { wine.enable32Bit = true; dlls.version = map (a: "${full}/${a}-windows/version.dll") [ "i386" "x86_64" ]; }}/prefix
+    is "each file goes where its bits belong" "x86_64 i386" "$(for d in system32 syswow64; do readlink $both/drive_c/windows/$d/version.dll | sed 's,.*wine/,,; s,-windows.*,,'; done | xargs)"
+    has "a file is used instead of Wine's" '"version"="native"' $both/user.reg
+    has "also when it is loaded by its path" '"*version"="native"' $both/user.reg
+    has "native" '"mscoree"="native"' ${overrides { dlls."MSCOREE.dll" = "native"; }}
+    has "builtin" '"mscoree"="builtin"' ${overrides { dlls.mscoree = "builtin"; }}
+    has "disabled" '"mscoree"=""' ${overrides { dlls.mscoree = "disabled"; }}
+    is "a program that needs a disabled DLL" fails "$(off /c echo hi >/dev/null 2>&1 && echo runs || echo fails)"
+    is "and without" runs "$(cmd /c echo hi >/dev/null 2>&1 && echo runs || echo fails)"
+  '';
+
+  # the warnings are for whoever builds a package; look at what the build prints
+  dll-imports = let
+    full = (cmd { wine.full = true; }).config.wine.fullPath + "/lib/wine/x86_64-windows";
+    spec = module: (cmd module).config.spec;
+  in pkgs.runCommandLocal "micro-wine-test-dll-imports" { nativeBuildInputs = [ pkgs.python3Minimal ]; } ''
+    build() { python3 -I ${../runtime/template.py} $1 $2 2>&1; }
+    build ${spec { dlls.comdlg32 = "${full}/comdlg32.dll"; }} a > log
+    grep -F 'dlls.\"comdlg32\" (64 bits) needs comctl32.dll, which the small Wine leaves out: add to wine.modules' log
+    build ${spec { dlls.comdlg32 = pkgs.runCommandLocal "comdlg32.dll" { } "LC_ALL=C sed s/comctl32.dll/nowhere1.dll/g ${lib.escapeShellArg "${full}/comdlg32.dll"} > $out"; }} b > log
+    grep -F 'needs nowhere1.dll, which Wine doesn' log
+    build ${spec { dlls.comdlg32 = "${full}/comdlg32.dll"; dlls.comctl32 = "${full}/comctl32.dll"; }} c > log
+    if [ -s log ]; then exit 1; fi
+    touch $out
+  '';
+  dll-core = pkgs.runCommandLocal "micro-wine-test-dll-core" { ok = !(builtins.tryEval (cmd { dlls.KERNEL32 = "native"; }).template.drvPath).success; } ''
+    [ -n "$ok" ] && touch $out
+  '';
+  dll-not = refuses "dll-not" "isn't a Windows DLL" { dlls.x = ./app/Read.txt; };
+  dll-bits = refuses "dll-bits" "set wine.enable32Bit" { dlls.version = "${(cmd { wine.enable32Bit = true; }).wine}/lib/wine/i386-windows/version.dll"; };
+  dll-twice = refuses "dll-twice" "two files for 64 bits" { dlls.version = let v = "${(cmd { }).wine}/lib/wine/x86_64-windows/version.dll"; in [ v v ]; };
+
   no-32-bits = refuses "no-32-bits" "set wine.enable32Bit" {
     program = "app/cmd.exe";
     files."app/cmd.exe" = "${(cmd { wine.enable32Bit = true; }).wine}/lib/wine/i386-windows/cmd.exe";

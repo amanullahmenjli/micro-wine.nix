@@ -24,6 +24,7 @@ in
       };
       defaultText = "a small Wine with what the other options ask for";
     };
+    fullPath = mkOption { type = types.str; internal = true; readOnly = true; description = "The same for all of Wine."; };
     path = mkOption { type = types.str; internal = true; readOnly = true; description = "The folder with Wine's bin, lib and share."; };
   };
 
@@ -34,5 +35,6 @@ in
   };
   # Wine starts batch files with these
   config.wine.modules64 = lib.mkIf (builtins.match ".*[.]([bB][aA][tT]|[cC][mM][dD])" config.program != null) [ "start.exe" "cmd.exe" ];
+  config.wine.fullPath = let wine = config.wine.package.full or config.wine.package; in lib.removeSuffix "/" "${wine}/${wine.root or ""}";
   config.wine.path = lib.removeSuffix "/" "${config.wine.package}/${config.wine.package.root or ""}";
 }

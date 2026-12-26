@@ -38,6 +38,7 @@ works too.
 | `program` | what to start, as a path on the C: drive |
 | `files` | what is on the C: drive |
 | `registry` | the registry that each run starts with |
+| `dlls` | which version of a DLL to use |
 | `user.name` | the Windows user (default `micro-wine`) |
 | `user.fromHost` | use the name of whoever runs it instead |
 | `wine.enable32Bit` | run 32-bit programs (15 MB more); the build says so when `program` is one |
@@ -78,7 +79,23 @@ Other types come from `reg`, an argument of the module and `micro-wine.lib.${sys
 
 Values end up in the Nix store, which everyone on the machine can read: no passwords.
 
-Wine's DLL overrides are registry values: `registry.HKCU.Software.Wine.DllOverrides.mscoree = "native";`
+### dlls
+
+By name, without `.dll`:
+
+| | |
+|---|---|
+| `dlls.gdiplus = ./gdiplus.dll;` | this file, instead of Wine's |
+| `dlls.gdiplus = [ ./x64.dll ./x86.dll ];` | the same for 64-bit and 32-bit programs; the build sees which is which |
+| `dlls.mscoree = "native";` | one that isn't Wine's, which `files` puts there |
+| `dlls.mscoree = "builtin";` | Wine's, even if there is another |
+| `dlls.mscoree = "disabled";` | none |
+
+- This is for DLLs of Windows. A program finds the ones next to it by itself.
+- Not every DLL works in Wine. Those of Windows' core (`kernel32`, `user32`, ...) and those that need
+  a driver can't; the build refuses the former. One that has to be registered needs its registry
+  entries too.
+- The build warns when a DLL needs another that isn't there. It can't tell whether it works.
 
 ## When it doesn't work
 
