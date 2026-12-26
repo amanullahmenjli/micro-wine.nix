@@ -1,0 +1,34 @@
+{ config, lib, pkgs, ... }:
+
+let
+  inherit (lib) mkOption types;
+  full = pkgs.callPackage ../pkgs/wine.nix { };
+  list = description: mkOption { type = types.listOf types.str; default = [ ]; inherit description; };
+in
+{
+  options.wine = {
+    full = mkOption { type = types.bool; default = false; description = "Use all of Wine instead of the parts that are needed."; };
+    modules = list "More Windows files from Wine (DLLs, programs), for 32 and 64 bits.";
+    modules64 = list "More Windows files from Wine, for 64 bits only.";
+    unixLibs = list "More of Wine's Unix libraries, without `.so`.";
+    dylibs = list "More macOS libraries that come with Wine.";
+    nls = list "More of Wine's language tables, without `.nls`.";
+    package = mkOption {
+      type = types.package;
+      description = "The Wine to use.";
+      default = if config.wine.full then full else pkgs.callPackage ../pkgs/wine-minimal.nix {
+        wine = full;
+        inherit (config.wine) modules modules64 unixLibs dylibs nls;
+      };
+      defaultText = "a small Wine with what the other options ask for";
+    };
+    path = mkOption { type = types.str; internal = true; readOnly = true; description = "The folder with Wine's bin, lib and share."; };
+  };
+
+  # Wine's Windows files are files like any other: a package can add to them or replace one.
+  config.files = {
+    "windows/system32".source = lib.mkDefault "${config.wine.path}/lib/wine/x86_64-windows";
+    "windows/syswow64".source = lib.mkDefault "${config.wine.path}/lib/wine/i386-windows";
+  };
+  config.wine.path = lib.removeSuffix "/" "${config.wine.package}/${config.wine.package.root or ""}";
+}

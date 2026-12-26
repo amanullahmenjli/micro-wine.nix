@@ -1,0 +1,89 @@
+# micro-wine.nix
+
+Packages Windows programs with Nix so that they run like regular commands. Each run gets a small
+Wine folder of its own, made of links into the Nix store, and deletes it at the end.
+
+```nix
+{
+  inputs.micro-wine.url = "git+file:///path/to/micro-wine.nix";
+
+  outputs = { micro-wine, ... }: {
+    packages.aarch64-darwin.default = micro-wine.lib.aarch64-darwin.mkApp {
+      pname = "program";
+      version = "1.0";
+      program = "app/Program.exe";
+      files = {
+        "app" = ./program;
+        "app/Report.xls".bind = "$XDG_DOCUMENTS_DIR/Program/Report.xls";
+      };
+      registry.HKCU.Software.Company.Program.Language = "fr";
+    };
+  };
+}
+```
+
+Arguments, input, output, exit codes and Ctrl-C work as for any command, and Wine's own messages are
+off. macOS only for now (Apple Silicon needs Rosetta).
+
+## Options
+
+`mkApp` takes a set, or a function of `{ config, lib, pkgs, reg, ... }` like a NixOS module; `imports`
+works too.
+
+| Option | |
+|---|---|
+| `pname`, `version`, `meta` | of the package |
+| `executableName` | name of the command (default `pname`) |
+| `program` | what to start, as a path on the C: drive |
+| `files` | what is on the C: drive |
+| `registry` | the registry that each run starts with |
+| `user.name` | the Windows user (default `micro-wine`) |
+| `user.fromHost` | use the name of whoever runs it instead |
+| `wine.modules`, `wine.modules64`, `wine.unixLibs`, `wine.dylibs`, `wine.nls` | more parts of Wine |
+| `wine.full` | all of Wine |
+
+### files
+
+| | | After the run |
+|---|---|---|
+| `"app" = ./folder;` | read-only link | |
+| `"app/x.ini".mode = "copy";` | new, writable copy at each start | deleted |
+| `"app/x.xls".bind = "$HOME/x.xls";` | your own file or folder | stays |
+
+- The most specific path wins. Without a `source`, it's the file that the folder above has there.
+- A folder in which something is overridden is itself writable: the program can add files, for one run.
+- Paths can start with `%USERPROFILE%`, `%APPDATA%` or `%LOCALAPPDATA%`. Case doesn't matter.
+- `bind` starts with `/`, `$HOME`, `$XDG_{CONFIG,DATA,STATE,CACHE}_HOME` or
+  `$XDG_{DESKTOP,DOCUMENTS,DOWNLOAD,MUSIC,PICTURES,VIDEOS}_DIR`. If the package has something at that
+  path, yours starts as a copy of it; otherwise add `type = "file"` or `type = "folder"`.
+- A bound file is a link, so the program works on yours directly. If it saves by putting another file
+  in its place, yours is updated when the program ends. A bound folder doesn't have that delay.
+
+### registry
+
+`HKLM`, `HKCU` and `HKCR`. Braces are a folder, anything else is a value: text, a number (DWORD) or a
+list of texts. `"@"` is a folder's default value, and null leaves an entry out.
+
+Other types come from `reg`, an argument of the module and `micro-wine.lib.${system}.reg`:
+
+| | |
+|---|---|
+| `reg.expand "%TEMP%\\x"` | text with variables |
+| `reg.binary "de ad"` | bytes |
+| `reg.qword 5` | 64-bit number |
+| `reg.link "HKLM\\Software\\X"` | link to another folder |
+| `reg.both { value = "x"; folder = { }; }` | a value and a folder with the same name |
+
+Values end up in the Nix store, which everyone on the machine can read: no passwords.
+
+Wine's DLL overrides are registry values: `registry.HKCU.Software.Wine.DllOverrides.mscoree = "native";`
+
+## When it doesn't work
+
+- `nix build .#program.template` makes what each run starts from: the C: drive in
+  `result/prefix/drive_c`, the registry in `result/prefix/*.reg`.
+- `WINEDEBUG=+loaddll program` shows Wine's messages, such as a file that the small Wine lacks.
+
+## Tests
+
+`nix flake check`
