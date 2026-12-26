@@ -104,21 +104,15 @@ The build reads the program, the DLLs next to it that it uses and those in `dlls
 
 - DLLs that they can't start without, or that they load later, and that aren't there;
 - functions that they need and that a DLL doesn't have;
-- other DLLs and COM classes of Windows whose names or numbers are in the file and that aren't there.
-  The program may use those, or never.
+- DLLs that their code loads itself, found by looking at the calls that do so. If the name in a call
+  isn't fixed, it shows the names of Windows' DLLs that are in the file;
+- COM classes of Windows whose names or numbers are in the file, which the program may use, or never.
 
 That includes the functions that .NET programs call. `wine.com = [ "msxml3.dll" ];` adds a DLL of Wine
 and registers its COM classes. Nix shows the warnings when it builds the package, not when it has it
 already.
 
-What a program puts together while it runs shows only then:
-
-```sh
-nix run .#program.learn     # runs the program, then lists what it asked for in vain
-```
-
-It lists DLLs, COM classes, and type libraries, for the parts of the program that you used. Settings
-that it doesn't find in the registry aren't listed.
+It doesn't see names that come from somewhere else, such as a settings file.
 
 ## When it doesn't work
 

@@ -5,7 +5,7 @@ let
   runtimeName = config.executableName;
   # quoted for the launcher, and again for the command that writes it
   quoted = text: lib.escapeShellArg "'${lib.replaceStrings [ "'" ] [ "'\\''" ] text}'";
-  launcher = { name, learn ? "", passthru ? { } }: pkgs.runCommandLocal name
+  launcher = { name, passthru ? { } }: pkgs.runCommandLocal name
     {
       inherit (config) pname version;
       inherit passthru;
@@ -19,8 +19,6 @@ let
         --subst-var-by name ${quoted runtimeName} \
         --subst-var-by wine ${quoted config.wine.path} \
         --subst-var-by template ${config.template} \
-        --subst-var-by learn ${quoted learn} \
-        --subst-var-by fullwine ${quoted (lib.optionalString (learn != "") "${config.wine.fullPath}/lib/wine")} \
         --subst-var-by user ${quoted (if config.user.fromHost then "" else config.user.name)}
       chmod +x $out/bin/${lib.escapeShellArg runtimeName}
       ${pkgs.bash}/bin/bash -n $out/bin/${lib.escapeShellArg runtimeName}
@@ -59,9 +57,9 @@ in
     });
 
     template = pkgs.runCommandLocal "${config.pname}-template"
-      { nativeBuildInputs = [ pkgs.python3Minimal ]; }
+      { nativeBuildInputs = [ pkgs.python3Minimal pkgs.rizin ]; }
       ''
-        python3 -I ${../runtime}/template.py ${config.spec} "$out"
+        HOME=$TMPDIR python3 -I ${../runtime}/template.py ${config.spec} "$out"
       '';
 
     package = lib.throwIf (config.user.fromHost && userIsSet) "micro-wine: set user.name or user.fromHost, not both" (launcher {
@@ -70,11 +68,6 @@ in
         inherit config;
         inherit (config) template;
         wine = config.wine.package;
-        # runs the program, and then lists what it asked for in vain
-        learn = launcher {
-          name = "${config.pname}-learn-${config.version}";
-          learn = "${pkgs.python3Minimal}/bin/python3 -I ${../runtime}/learn.py";
-        };
       };
     });
   };

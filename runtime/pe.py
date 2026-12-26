@@ -1,6 +1,6 @@
 """Reads what Windows programs and DLLs say about themselves (PE files, .NET metadata, and the
 registration that Wine's DLLs carry)."""
-import os, re, uuid
+import json, os, re, subprocess, uuid
 
 
 class Module:
@@ -60,6 +60,56 @@ class Module:
                 entry += self.pointer
             at += 20
         return found
+
+    def loaders(self):
+        """Where the program keeps the addresses of the functions that load a DLL by its name, each
+        with how long the letters of that name are."""
+        found, at = {}, self.directory(1)
+        while at is not None and self.number(at + 12, 4):
+            entry, place = self.offset(self.number(at, 4) or self.number(at + 16, 4)), self.base + self.number(at + 16, 4)
+            while entry is not None and self.number(entry, self.pointer):
+                value = self.number(entry, self.pointer)
+                name = "" if value >> (8 * self.pointer - 1) else self.text(value + 2)
+                if re.fullmatch(r"LoadLibrary(Ex)?[AW]", name):
+                    found[place] = 2 if name.endswith("W") else 1
+                entry, place = entry + self.pointer, place + self.pointer
+            at += 20
+        return found
+
+    def loads(self, path):
+        """The DLLs that the code loads by a fixed name, and how many calls have another. The calls
+        are found with rizin."""
+        loaders = self.loaders()
+        if not loaders:
+            return [], 0
+        calls = {}
+        for place, answer in zip(loaders, rizin(path, [f"axtj @ {place}" for place in loaders])):
+            calls.update({ref["from"]: loaders[place] for ref in answer if "call" in str(ref.get("opcode", ref.get("type", ""))).lower()})
+        names, unknown = [], 0
+        for size, before in zip(calls.values(), rizin(path, [f"pdj -8 @ {at}" for at in calls])):
+            address = self.argument(before)
+            at = address and self.offset(address - self.base)
+            name = at and re.match(rb"(?:[\x20-\x7e]%s)+" % (b"\0" * (size - 1)), self.data[at : at + 520])
+            if name:
+                names.append(re.split(r"[\\/]", name[0].replace(b"\0", b"").decode("ascii"))[-1].lower())
+            else:
+                unknown += 1
+        return [n if "." in n else n + ".dll" for n in dict.fromkeys(names)], unknown
+
+    def argument(self, before):
+        """The address that the instructions before a call give it as the first argument, if fixed."""
+        for step in reversed(before):
+            text = step.get("opcode", "")
+            if re.match(r"(call|jmp|ret)", text):
+                return None
+            if self.pointer == 8:
+                # in rcx
+                if re.match(r"(lea|mov)\s+[re]cx\b", text):
+                    return step.get("ptr") if text.startswith("lea") else None
+            elif text.startswith("push"):
+                # the last one pushed
+                return step.get("ptr", step.get("val")) if re.fullmatch(r"push\s+(0x)?[0-9a-f]+", text) else None
+        return None
 
     def later_imports(self):
         """The DLLs that are loaded when they are first used."""
@@ -194,6 +244,22 @@ NET_TABLES = [
     (2, (1, (4, 6)), "S", _row(0x1A)), (4, _row(4)), (4, 4), (4,), (4, 2, 2, 2, 2, 4, "B", "S", "S"), (4,), (4, 4, 4),
     (2, 2, 2, 2, 4, "B", "S", "S", "B"),
 ]
+
+
+def rizin(path, commands):
+    """What rizin answers to commands about a program, each a JSON list. It only looks for what the
+    code refers to, which takes a moment, not for functions and variables."""
+    if not commands:
+        return []
+    run = ["rizin", "-N", "-q", "-e", "scr.color=0", "-c", "aar"]
+    for command in commands:
+        run += ["-c", "echo next-answer", "-c", command]
+    output = subprocess.run([*run, path], capture_output=True, text=True, errors="replace", check=True).stdout
+    answers = []
+    for part in output.split("next-answer")[1:]:
+        text = part.strip()
+        answers.append(json.loads(text) if text.startswith("[") else [])
+    return answers
 
 
 def registrations(module):

@@ -364,11 +364,16 @@ def check_needs(drive, modules, folder, wine, hive):
             there["mscoree.dll"], imports["mscoree.dll"] = "", []
         tell(absent(imports), "can't start without" if what == "program" else "can't load without")
         tell(absent([*later, *native]), "may later load")
-        # other names can be anything, so only those that are DLLs of Windows (and Wine's own DLLs have
-        # the numbers of all COM classes in them)
-        mentioned = [] if module.is_wines else sorted(n for n in absent(module.mentions()) if n not in imports and n not in later and n not in native and n != "mscoree.dll" and in_wine(n))
-        if mentioned:
-            warn(f"{what} mentions {', '.join(mentioned)}, which the small Wine leaves out: add to wine.modules if it uses them")
+        if not module.is_wines:
+            # what the code loads itself; .NET and Visual Basic 6 do that in ways of their own
+            loaded, unknown = module.loads(path)
+            tell(absent(loaded), "loads, in its code,")
+            own_way = "DllFunctionCall" in imports.get("msvbvm60.dll", []) or any(f.startswith("LoadLibrary") for f in native.get("kernel32.dll", []))
+            if unknown or own_way:
+                known = {*imports, *later, *native, *loaded, "mscoree.dll"}
+                named = sorted(n for n in absent(module.mentions()) if n not in known and in_wine(n))
+                if named:
+                    warn(f"{what} also loads DLLs by names that aren't fixed. The file has {', '.join(named)}, which the small Wine leaves out: add to wine.modules if it's one of them")
 
         for name, functions in [*imports.items(), *native.items()]:
             if there.get(name) and functions:

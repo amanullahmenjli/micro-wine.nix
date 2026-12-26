@@ -223,7 +223,8 @@ time.sleep(5); os.killpg(p.pid, signal.SIGINT); print(p.wait(10))')"
   dll-imports = let
     full = (cmd { wine.full = true; }).config.wine.fullPath + "/lib/wine/x86_64-windows";
     spec = module: (cmd module).config.spec;
-  in pkgs.runCommandLocal "micro-wine-test-dll-imports" { nativeBuildInputs = [ pkgs.python3Minimal ]; } ''
+  in pkgs.runCommandLocal "micro-wine-test-dll-imports" { nativeBuildInputs = [ pkgs.python3Minimal pkgs.rizin ]; } ''
+    export HOME=$PWD
     build() { python3 -I ${../runtime}/template.py $1 $2 2>&1; }
     build ${spec { dlls.comdlg32 = "${full}/comdlg32.dll"; }} a > log
     grep -F 'dlls.\"comdlg32\" (64 bits) can'"'"'t load without comctl32.dll, which the small Wine leaves out: add to wine.modules' log
@@ -235,6 +236,9 @@ time.sleep(5); os.killpg(p.pid, signal.SIGINT); print(p.wait(10))')"
     grep -F 'may later load' log | grep gdiplus.dll
     build ${spec { dlls.comdlg32 = pkgs.runCommandLocal "comdlg32.dll" { } "LC_ALL=C sed s/GetClientRect/GetNobodyRect/g ${lib.escapeShellArg "${full}/comdlg32.dll"} > $out"; }} e > log
     grep -F 'needs functions that user32.dll doesn' log | grep GetNobodyRect
+    # DLLs that load another in their code, as if they weren't Wine's
+    build ${spec { wine.enable32Bit = true; dlls.activeds = map (arch: pkgs.runCommandLocal "activeds.dll" { } "LC_ALL=C sed 's/Wine builtin DLL/Some builtin DLL/' ${lib.escapeShellArg "${dirOf full}/${arch}/activeds.dll"} > $out") [ "x86_64-windows" "i386-windows" ]; }} h > log
+    for bits in 64 32; do grep -F "($bits bits) loads, in its code, atl100.dll" log; done
     build ${spec { dlls.qcap = "${full}/qcap.dll"; }} f > log
     if grep mentions log; then exit 1; fi
     # the same as a DLL that isn't Wine's
@@ -252,15 +256,8 @@ time.sleep(5); os.killpg(p.pid, signal.SIGINT); print(p.wait(10))')"
   com = test "com" (let
     script = args: cmd ({ program = "windows/system32/cscript.exe"; files."app" = ./app; } // args);
     all = script { pname = "all"; wine = { modules = [ "cscript.exe" "wscript.exe" ]; com = [ "vbscript.dll" "scrrun.dll" "wshom.ocx" ]; }; };
-    some = script { pname = "some"; wine = { modules = [ "cscript.exe" ]; com = [ "vbscript.dll" "scrrun.dll" ]; }; };
-  in [ all (pkgs.runCommandLocal "learn" { } "mkdir -p $out/bin; ln -s ${some.learn}/bin/some $out/bin/some-learn; ln -s ${all.learn}/bin/all $out/bin/all-learn") ]) ''
+  in [ all ]) ''
     is "a program that uses COM" "it works" "$(all //nologo 'c:\app\com.vbs' | text)"
-    some-learn //nologo 'c:\app\com.vbs' 2> log || true; cat log
-    is "what a run asked for in vain" 1 "$(grep -c 'type library in wscript.exe: add to wine.modules' log)"
-    is "without Wine's messages" 0 "$(grep -cE '^[0-9a-f]{4}:' log || true)"
-    is "a run's output" "it works" "$(all-learn //nologo 'c:\app\com.vbs' 2>/dev/null | text)"
-    code=0; all-learn 'c:\app\none.vbs' >/dev/null 2>&1 || code=$?
-    is "and its exit code" 1 $code
   '';
   com-none = refuses "com-none" "has nothing to register" { wine.com = [ "version.dll" ]; };
 

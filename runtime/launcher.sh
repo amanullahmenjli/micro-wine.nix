@@ -7,8 +7,6 @@ wine=@wine@
 template=@template@
 user=@user@
 bin=@coreutils@/bin
-learn=@learn@
-fullwine=@fullwine@
 
 say() { printf '%s: %s\n' "$name" "$1" >&2; }
 
@@ -127,19 +125,9 @@ unset WINEARCH WINELOADER WINESERVER WINEDLLPATH WINEDLLOVERRIDES WINEUSERNAME
 export WINEPREFIX=$prefix WINEDEBUG=${WINEDEBUG:--all} MVK_CONFIG_LOG_LEVEL=${MVK_CONFIG_LOG_LEVEL:-0}
 
 program=$(< "$template/program")
-if [ -n "$learn" ]; then
-    # what it asks for in vain is in Wine's messages, which would otherwise mix with the program's
-    messages=$prefix/messages
-    WINEDEBUG=+pid,+loaddll,warn+module,err+module,err+ole,warn+ole
-    exec 3>&2 2>"$messages"
-fi
 # in the background, so that a signal is handled right away; with <&0, as it would lose its input
 USER=$user "$wine/bin/wine" "${program//@host-user@/$user}" "$@" <&0 &
 child=$!
 wait "$child"
 status=$?
-if [ -n "$learn" ]; then
-    exec 2>&3
-    $learn "$messages" "$name" "$fullwine" "$prefix"
-fi
 exit
