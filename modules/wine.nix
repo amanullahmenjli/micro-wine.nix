@@ -11,6 +11,7 @@ in
     enable32Bit = mkOption { type = types.bool; default = config.wine.full; defaultText = "wine.full"; description = "Run 32-bit programs too."; };
     modules = list "More Windows files from Wine (DLLs, programs), also in 32 bits with `enable32Bit`.";
     modules64 = list "More Windows files from Wine, only in 64 bits.";
+    com = list "DLLs of Wine to register, for programs that look components up in the registry (COM).";
     unixLibs = list "More of Wine's Unix libraries, without `.so`.";
     dylibs = list "More macOS libraries that come with Wine.";
     nls = list "More of Wine's language tables, without `.nls`.";
@@ -33,6 +34,9 @@ in
     "windows/system32".source = lib.mkDefault "${config.wine.path}/lib/wine/x86_64-windows";
     "windows/syswow64" = lib.mkIf config.wine.enable32Bit { source = lib.mkDefault "${config.wine.path}/lib/wine/i386-windows"; };
   };
+  config.wine.modules = config.wine.com;
+  # what any Windows has: how COM passes its own interfaces on, and the providers of cryptography
+  config.wine.com = [ "ole32.dll" "oleaut32.dll" "rsaenh.dll" ];
   # Wine starts batch files with these
   config.wine.modules64 = lib.mkIf (builtins.match ".*[.]([bB][aA][tT]|[cC][mM][dD])" config.program != null) [ "start.exe" "cmd.exe" ];
   config.wine.fullPath = let wine = config.wine.package.full or config.wine.package; in lib.removeSuffix "/" "${wine}/${wine.root or ""}";

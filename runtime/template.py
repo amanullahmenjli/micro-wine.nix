@@ -3,7 +3,10 @@ files to copy, the registry, and the list of files to bind.
 
   template.py <spec.json> <output folder>
 """
-import json, os, re, shutil, sys
+import json, os, re, shutil, sys, uuid
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from pe import Module, classes, registrations, rgs_entries  # noqa: E402
 
 HOST_USER = "@host-user@"  # the launcher puts the real name in its place
 
@@ -146,6 +149,22 @@ class Key:
     def folder(self, name):
         return self.keys.setdefault(name.lower(), (name, Key()))[1]
 
+    def find(self, *names):
+        key = self
+        for name in names:
+            key = key.keys.get(name.lower(), (None, None))[1]
+            if key is None:
+                return None
+        return key
+
+    def fill(self, tree):
+        """Adds entries that aren't there yet."""
+        for name, item in tree.items():
+            if isinstance(item, dict) and "_type" not in item:
+                self.folder(name).fill(item)
+            else:
+                self.values.setdefault(name.lower(), (name, value_text(item, name)))
+
     def add(self, tree, where):
         for name, item in tree.items():
             here = f"{where}.\"{name}\""
@@ -228,11 +247,40 @@ def value_text(item, where):
     fail(f"{where}: {json.dumps(item)} isn't a registry value")
 
 
-def registry(spec, out):
+def registry(spec):
     machine, user = Key(), Key()
     machine.add(spec["HKLM"], "registry.HKLM")
     machine.folder("Software").folder("Classes").add(spec["HKCR"], "registry.HKCR")
     user.add(spec["HKCU"], "registry.HKCU")
+    return machine, user
+
+
+def register(machine, user, drive, names):
+    """Registers the COM classes of Wine's DLLs, as they do it themselves when Windows is set up."""
+    for name in names:
+        texts = 0
+        for arch, (folder, _) in ARCHES.items():
+            path = drive.find(["windows", folder, name])
+            if not os.path.isfile(path):
+                continue
+            for text in registrations(Module(path)):
+                texts += 1
+                # (32-bit programs are shown syswow64 as system32)
+                entries = rgs_entries(text, f"C:\\windows\\system32\\{name}")
+                classes, local = entries.pop("HKCR", {}), entries.get("HKLM", {})
+                if arch == "i386":
+                    # 32-bit programs see these in a place of their own
+                    apart = {name: item for name, item in classes.items() if name.lower() in ("clsid", "interface")}
+                    classes = {name: item for name, item in classes.items() if name not in apart} | {"Wow6432Node": apart}
+                    local = {name: {"Wow6432Node": item} if name.lower() == "software" else item for name, item in local.items()}
+                machine.folder("Software").folder("Classes").fill(classes)
+                machine.fill(local)
+                user.fill(entries.get("HKCU", {}))
+        if not texts:
+            fail(f"wine.com: {name} has nothing to register")
+
+
+def write_registry(machine, user, out):
     for file, key, relative in (("system.reg", machine, "Machine"), ("user.reg", user, "User\\\\S-1-5-21-0-0-0-1000")):
         lines = ["WINE REGISTRY Version 2", f";; All keys relative to REGISTRY\\\\{relative}", "", "#arch=win64", ""]
         key.write(lines)
@@ -241,91 +289,6 @@ def registry(spec, out):
 
 
 # --- programs and DLLs
-
-
-class Module:
-    """What the headers of a Windows program or DLL say."""
-
-    def __init__(self, path):
-        with open(path, "rb") as f:
-            self.data = f.read()
-        pe = self.number(60, 4)
-        self.valid = self.data[:2] == b"MZ" and self.data[pe : pe + 4] == b"PE\0\0"
-        if not self.valid:
-            return
-        self.machine = {0x14C: "i386", 0x8664: "x86_64"}.get(self.number(pe + 4, 2))
-        self.is_dll = bool(self.number(pe + 22, 2) & 0x2000)
-        self.is_wines = self.data[64:80] == b"Wine builtin DLL"
-        wide = self.number(pe + 24, 2) == 0x20B
-        self.pointer = 8 if wide else 4
-        self.base = self.number(pe + 24 + (24 if wide else 28), self.pointer)
-        self.directories = pe + 24 + (112 if wide else 96)
-        table = pe + 24 + self.number(pe + 20, 2)
-        self.sections = [[self.number(table + 40 * i + at, 4) for at in (12, 16, 20)] for i in range(self.number(pe + 6, 2))]
-
-    def number(self, at, size):
-        return int.from_bytes(self.data[at : at + size], "little")
-
-    def directory(self, index):
-        """The offset in the file of one of the header's tables, or None."""
-        return self.offset(self.number(self.directories + 8 * index, 4))
-
-    def offset(self, address):
-        for start, size, at in self.sections:
-            if address and start <= address < start + size:
-                return at + address - start
-        return None
-
-    def needs_32_bits(self):
-        if not self.valid or self.machine != "i386":
-            return False
-        # .NET programs have the 32-bit form too, but run in 64 bits unless they say otherwise
-        clr = self.directory(14)
-        return clr is None or self.number(clr + 16, 4) & 3 != 1  # IL only, and 32 bits not required
-
-    def text(self, address):
-        at = self.offset(address)
-        return "" if at is None else self.data[at : self.data.index(b"\0", at)].decode("latin-1")
-
-    def imports(self):
-        """The DLLs that have to be there for this one to load, each with the functions it takes from
-        it: names, or numbers for those without."""
-        found, at = {}, self.directory(1)
-        while at is not None and self.number(at + 12, 4):
-            functions = found.setdefault(self.text(self.number(at + 12, 4)).lower(), [])
-            entry = self.offset(self.number(at, 4) or self.number(at + 16, 4))
-            while entry is not None and self.number(entry, self.pointer):
-                value = self.number(entry, self.pointer)
-                functions.append(value & 0xFFFF if value >> (8 * self.pointer - 1) else self.text(value + 2))
-                entry += self.pointer
-            at += 20
-        return found
-
-    def later_imports(self):
-        """The DLLs that are loaded when they are first used."""
-        found, at = [], self.directory(13)
-        while at is not None and self.number(at + 4, 4):
-            # (old compilers wrote addresses in memory instead of relative ones)
-            name = self.number(at + 4, 4) - (0 if self.number(at, 4) & 1 else self.base)
-            found.append(self.text(name).lower())
-            at += 32
-        return found
-
-    def mentions(self):
-        """The names of DLLs anywhere in the file: those that the code loads itself are among them."""
-        found = re.findall(rb"[\w.-]{2,40}\.dll\b", self.data, re.I | re.A)
-        found += [name.replace(b"\0", b"") for name in re.findall(rb"(?:[\w.-]\0){2,40}\.\0d\0l\0l\0", self.data, re.I | re.A)]
-        return {name.decode("ascii").lower().lstrip(".") for name in found}
-
-    def exports(self):
-        """The functions that other programs can take from this DLL, by name and by number."""
-        at = self.directory(0)
-        if at is None:
-            return set()
-        first, count = self.number(at + 16, 4), self.number(at + 20, 4)
-        addresses, names = self.offset(self.number(at + 28, 4)), self.offset(self.number(at + 32, 4))
-        found = {first + i for i in range(count) if self.number(addresses + 4 * i, 4)}
-        return found | {self.text(self.number(names + 4 * i, 4)) for i in range(self.number(at + 24, 4))}
 
 
 ARCHES = {"x86_64": ("system32", 64), "i386": ("syswow64", 32)}
@@ -354,16 +317,16 @@ def place_dlls(drive, dlls, enable32Bit):
     return placed
 
 
-def check_needs(drive, modules, folder, wine):
+def check_needs(drive, modules, folder, wine, hive):
     """Warns about what programs and DLLs need and don't have. `modules` has them by what to call them,
     `folder` is the program's, whose DLLs are checked with it."""
     beside = {name.lower(): os.path.join(folder, name) for name in os.listdir(folder)}
-    exports, modules, seen = {}, dict(modules), set()
+    exports, modules, seen, com = {}, dict(modules), set(), {}
     # the DLLs next to the program that it loads, and those that they load
     queue = [module for _, module in modules.values()]
     while queue:
         module = queue.pop()
-        for name in [*module.imports(), *module.later_imports()]:
+        for name in [*module.imports(), *module.later_imports(), *(a.lower() + ".dll" for a in module.net()[0])]:
             if name in beside and name not in seen:
                 seen.add(name)
                 other = Module(beside[name])
@@ -393,24 +356,48 @@ def check_needs(drive, modules, folder, wine):
                 warn(f"{what} {text} {', '.join(unknown)}, which Wine doesn't have: add to dlls or files")
 
         imports, later = module.imports(), module.later_imports()
+        native = module.net()[1]
+        if what != "program":
+            imports.pop("mscoree.dll", None)  # .NET itself, which the program has or not
         if what == "program" and absent(n for n in imports if n == "mscoree.dll"):
             warn("program is a .NET program, and there is no .NET for it")
             there["mscoree.dll"], imports["mscoree.dll"] = "", []
         tell(absent(imports), "can't start without" if what == "program" else "can't load without")
-        tell(absent(later), "may later load")
-        # other names can be anything, so only those that are DLLs of Windows
-        mentioned = sorted(n for n in absent(module.mentions()) if n not in imports and n not in later and in_wine(n))
+        tell(absent([*later, *native]), "may later load")
+        # other names can be anything, so only those that are DLLs of Windows (and Wine's own DLLs have
+        # the numbers of all COM classes in them)
+        mentioned = [] if module.is_wines else sorted(n for n in absent(module.mentions()) if n not in imports and n not in later and n not in native and n != "mscoree.dll" and in_wine(n))
         if mentioned:
             warn(f"{what} mentions {', '.join(mentioned)}, which the small Wine leaves out: add to wine.modules if it uses them")
 
-        for name, functions in imports.items():
-            if name in there and functions:
+        for name, functions in [*imports.items(), *native.items()]:
+            if there.get(name) and functions:
                 file = os.path.realpath(there[name])
                 if file not in exports:
                     exports[file] = Module(file).exports()
-                missing = [str(f) for f in functions if f not in exports[file]]
+                # (.NET finds DrawText as DrawTextA or DrawTextW, and #5 by its number)
+                names = lambda f: [f] if name not in native else [int(f[1:])] if re.fullmatch(r"#\d+", f) else [f, f"{f}A", f"{f}W"]
+                missing = [str(f) for f in dict.fromkeys(functions) if not any(n in exports[file] for n in names(f))]
                 if missing:
                     warn(f"{what} needs functions that {name} doesn't have: {', '.join(missing[:5])}{', ...' if len(missing) > 5 else ''}")
+
+
+        # COM classes, by their number or name in the file
+        if module.is_wines:
+            continue
+        if machine not in com:
+            known = list(classes(os.path.join(wine, f"{machine}-windows")))
+            com[machine] = {uuid.UUID(c).bytes_le: (c, n, d) for c, n, _, d in known}, {i.lower(): (c, n, d) for c, n, ids, d in known for i in ids}
+        by_number, by_name = com[machine]
+        used = [by_number[g] for g in module.guids() & by_number.keys()] + [by_name[w] for w in module.words() & by_name.keys()]
+        root = ["Software", "Classes"] + (["Wow6432Node"] if machine == "i386" else []) + ["CLSID"]
+        unregistered = {}
+        for clsid, name, dll in sorted(set(used)):
+            if not hive.find(*root, clsid):
+                unregistered.setdefault(dll, []).append(name)
+        if unregistered:
+            each = [f"{', '.join(names[:3])}{', ...' if len(names) > 3 else ''} ({dll})" for dll, names in unregistered.items()]
+            warn(f"{what} mentions COM classes that aren't registered: {'; '.join(each)}; add their DLLs to wine.com if it uses them")
 
 
 def warn(message):
@@ -448,9 +435,11 @@ def main():
         fail(f"program \"{spec['program']}\" is a 32-bit program: set wine.enable32Bit = true")
     if not bound and Module(program).valid and not Module(program).is_wines:
         modules = {"program": (program, Module(program)), **modules}
-    check_needs(drive, modules, drive.root if bound else os.path.dirname(program), spec["wine"])
+    machine, user = registry(spec["registry"])
+    register(machine, user, drive, spec["com"])
+    write_registry(machine, user, prefix)
+    check_needs(drive, modules, drive.root if bound else os.path.dirname(program), spec["wine"], machine)
 
-    registry(spec["registry"], prefix)
     dos = os.path.join(prefix, "dosdevices")
     os.mkdir(dos)
     os.symlink("../drive_c", os.path.join(dos, "c:"))

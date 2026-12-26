@@ -5,6 +5,26 @@ let
   runtimeName = config.executableName;
   # quoted for the launcher, and again for the command that writes it
   quoted = text: lib.escapeShellArg "'${lib.replaceStrings [ "'" ] [ "'\\''" ] text}'";
+  launcher = { name, learn ? "", passthru ? { } }: pkgs.runCommandLocal name
+    {
+      inherit (config) pname version;
+      inherit passthru;
+      meta = { mainProgram = runtimeName; platforms = lib.platforms.darwin; } // config.meta;
+    }
+    ''
+      mkdir -p $out/bin
+      substitute ${../runtime/launcher.sh} $out/bin/${lib.escapeShellArg runtimeName} \
+        --subst-var-by bash ${pkgs.bashNonInteractive} \
+        --subst-var-by coreutils ${pkgs.coreutils} \
+        --subst-var-by name ${quoted runtimeName} \
+        --subst-var-by wine ${quoted config.wine.path} \
+        --subst-var-by template ${config.template} \
+        --subst-var-by learn ${quoted learn} \
+        --subst-var-by fullwine ${quoted (lib.optionalString (learn != "") "${config.wine.fullPath}/lib/wine")} \
+        --subst-var-by user ${quoted (if config.user.fromHost then "" else config.user.name)}
+      chmod +x $out/bin/${lib.escapeShellArg runtimeName}
+      ${pkgs.bash}/bin/bash -n $out/bin/${lib.escapeShellArg runtimeName}
+    '';
   userIsSet = options.user.name.highestPrio < (lib.mkOptionDefault null).priority;
 in
 {
@@ -30,6 +50,7 @@ in
     spec = pkgs.writeText "${config.pname}-spec.json" (builtins.toJSON {
       inherit (config) program registry;
       inherit (config.wine) enable32Bit;
+      com = map lib.toLower config.wine.com;
       dlls = lib.mapAttrs (_: map (file: "${file}")) (lib.filterAttrs (_: lib.isList) config.dlls);
       # to tell a DLL that the small Wine leaves out from one that no Wine has
       wine = "${config.wine.fullPath}/lib/wine";
@@ -40,26 +61,21 @@ in
     template = pkgs.runCommandLocal "${config.pname}-template"
       { nativeBuildInputs = [ pkgs.python3Minimal ]; }
       ''
-        python3 -I ${../runtime/template.py} ${config.spec} "$out"
+        python3 -I ${../runtime}/template.py ${config.spec} "$out"
       '';
 
-    package = lib.throwIf (config.user.fromHost && userIsSet) "micro-wine: set user.name or user.fromHost, not both" pkgs.runCommandLocal "${config.pname}-${config.version}"
-      {
-        inherit (config) pname version;
-        passthru = { inherit config; inherit (config) template; wine = config.wine.package; };
-        meta = { mainProgram = runtimeName; platforms = lib.platforms.darwin; } // config.meta;
-      }
-      ''
-        mkdir -p $out/bin
-        substitute ${../runtime/launcher.sh} $out/bin/${lib.escapeShellArg runtimeName} \
-          --subst-var-by bash ${pkgs.bashNonInteractive} \
-          --subst-var-by coreutils ${pkgs.coreutils} \
-          --subst-var-by name ${quoted runtimeName} \
-          --subst-var-by wine ${quoted config.wine.path} \
-          --subst-var-by template ${config.template} \
-          --subst-var-by user ${quoted (if config.user.fromHost then "" else config.user.name)}
-        chmod +x $out/bin/${lib.escapeShellArg runtimeName}
-        ${pkgs.bashNonInteractive}/bin/bash -n $out/bin/${lib.escapeShellArg runtimeName}
-      '';
+    package = lib.throwIf (config.user.fromHost && userIsSet) "micro-wine: set user.name or user.fromHost, not both" (launcher {
+      name = "${config.pname}-${config.version}";
+      passthru = {
+        inherit config;
+        inherit (config) template;
+        wine = config.wine.package;
+        # runs the program, and then lists what it asked for in vain
+        learn = launcher {
+          name = "${config.pname}-learn-${config.version}";
+          learn = "${pkgs.python3Minimal}/bin/python3 -I ${../runtime}/learn.py";
+        };
+      };
+    });
   };
 }

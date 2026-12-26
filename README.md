@@ -43,6 +43,7 @@ works too.
 | `user.fromHost` | use the name of whoever runs it instead |
 | `wine.enable32Bit` | run 32-bit programs (15 MB more); the build says so when `program` is one |
 | `wine.modules`, `wine.modules64`, `wine.unixLibs`, `wine.dylibs`, `wine.nls` | more parts of Wine, such as `"cmd.exe"` for a program that runs commands |
+| `wine.com` | DLLs of Wine whose COM classes to register |
 | `wine.full` | all of Wine |
 
 ### files
@@ -103,12 +104,21 @@ The build reads the program, the DLLs next to it that it uses and those in `dlls
 
 - DLLs that they can't start without, or that they load later, and that aren't there;
 - functions that they need and that a DLL doesn't have;
-- other DLLs of Windows whose names are in the file and that aren't there. The program may load those
-  by itself, or never.
+- other DLLs and COM classes of Windows whose names or numbers are in the file and that aren't there.
+  The program may use those, or never.
 
-It doesn't see names that a program puts together while it runs, components that it finds through the
-registry (COM), or what a .NET program calls. Nix shows the warnings when it builds the package, not
-when it has it already.
+That includes the functions that .NET programs call. `wine.com = [ "msxml3.dll" ];` adds a DLL of Wine
+and registers its COM classes. Nix shows the warnings when it builds the package, not when it has it
+already.
+
+What a program puts together while it runs shows only then:
+
+```sh
+nix run .#program.learn     # runs the program, then lists what it asked for in vain
+```
+
+It lists DLLs, COM classes, and type libraries, for the parts of the program that you used. Settings
+that it doesn't find in the registry aren't listed.
 
 ## When it doesn't work
 
