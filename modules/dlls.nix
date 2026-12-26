@@ -26,6 +26,16 @@ in
     '';
   };
 
+  options.without = mkOption {
+    type = types.attrsOf (types.strMatching "(.|\n)*[^[:space:]](.|\n)*");
+    default = { };
+    example = { "ddraw.dll" = "only for drawing on DirectDraw surfaces"; };
+    description = ''
+      What the program refers to and can do without, each with the reason. Without an entry here, the
+      build fails for what isn't there; it also fails for an entry that nothing misses.
+    '';
+  };
+
   config.registry.HKCU.Software.Wine.DllOverrides = lib.mkMerge (lib.mapAttrsToList (name: value:
     let order = if lib.isString value then orders.${value} else orders.native;
     in

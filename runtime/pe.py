@@ -23,6 +23,12 @@ class Module:
         table = pe + 24 + self.number(pe + 20, 2)
         self.sections = [[self.number(table + 40 * i + at, 4) for at in (12, 16, 20)] for i in range(self.number(pe + 6, 2))]
 
+    def named_sections(self):
+        pe = self.number(60, 4)
+        table = pe + 24 + self.number(pe + 20, 2)
+        for i in range(self.number(pe + 6, 2)):
+            yield self.data[table + 40 * i : table + 40 * i + 8].rstrip(b"\0").decode("latin-1"), self.number(table + 40 * i + 20, 4)
+
     def number(self, at, size):
         return int.from_bytes(self.data[at : at + size], "little")
 
@@ -46,6 +52,9 @@ class Module:
     def text(self, address):
         at = self.offset(address)
         return "" if at is None else self.data[at : self.data.index(b"\0", at)].decode("latin-1")
+
+    def is_program_with_windows(self):
+        return self.valid and not self.is_dll and self.number(self.number(60, 4) + 24 + 68, 2) == 2
 
     def imports(self):
         """The DLLs that have to be there for this one to load, each with the functions it takes from
@@ -137,6 +146,22 @@ class Module:
         found = {first + i for i in range(count) if self.number(addresses + 4 * i, 4)}
         return found | {self.text(self.number(names + 4 * i, 4)) for i in range(self.number(at + 24, 4))}
 
+    def forwards(self):
+        """The DLLs to which this one passes some of its functions on."""
+        at = self.directory(0)
+        if at is None:
+            return []
+        start = self.number(self.directories, 4)
+        end = start + self.number(self.directories + 4, 4)
+        addresses = self.offset(self.number(at + 28, 4))
+        found = {}
+        for i in range(self.number(at + 20, 4)):
+            address = self.number(addresses + 4 * i, 4)
+            # (instead of a function, the text "dll.function" in the table itself)
+            if start <= address < end:
+                found[self.text(address).rpartition(".")[0].lower()] = None
+        return [name if re.search(r"\.(dll|drv|exe|cpl|ocx|sys)$", name) else name + ".dll" for name in found]
+
     # --- .NET
 
     def net(self):
@@ -184,6 +209,8 @@ class Module:
         functions = {}
         for _, _, name, scope in found[0x1C]:
             dll = string(found[0x1A][scope - 1][0]).lower()
+            if not dll:
+                continue  # a function in the file itself, as C++ has them
             functions.setdefault(dll if "." in dll else dll + ".dll", []).append(string(name))
         return [string(row[6]) for row in found[0x23]], functions
 
@@ -260,6 +287,28 @@ def rizin(path, commands):
         text = part.strip()
         answers.append(json.loads(text) if text.startswith("[") else [])
     return answers
+
+
+def api_sets(path):
+    """What the alias names of DLLs (api-ms-win-...) stand for, from apisetschema.dll."""
+    module = Module(path)
+    table = next(at for name, at in module.named_sections() if name == ".apiset")
+    number = lambda at: module.number(table + at, 4)
+    text = lambda at, size: module.data[table + at : table + at + size].decode("utf-16-le").lower()
+    found = {}
+    for i in range(number(12)):
+        entry = number(16) + 24 * i
+        hosts = number(entry + 16)
+        # without the last number, which programs may have in another version
+        found[text(number(entry + 4), number(entry + 12))] = text(number(hosts + 12), number(hosts + 16)) if number(entry + 20) else None
+    return found
+
+
+def host_of(name, sets):
+    """The DLL that a name stands for, or None if it is an alias that nothing answers to."""
+    if not name.startswith(("api-ms-", "ext-ms-")):
+        return name
+    return sets.get(name.removesuffix(".dll").rpartition("-")[0]) or None
 
 
 def registrations(module):

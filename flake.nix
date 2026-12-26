@@ -17,6 +17,7 @@
 
     packages = forAll (pkgs: {
       wine = pkgs.callPackage ./pkgs/wine.nix {};
+      wine-needs = pkgs.callPackage ./pkgs/wine-needs.nix {wine = pkgs.callPackage ./pkgs/wine.nix {};};
       wine-minimal = pkgs.callPackage ./pkgs/wine-minimal.nix {wine = pkgs.callPackage ./pkgs/wine.nix {};};
     });
 

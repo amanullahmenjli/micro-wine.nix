@@ -12,8 +12,6 @@ in
     modules = list "More Windows files from Wine (DLLs, programs), also in 32 bits with `enable32Bit`.";
     modules64 = list "More Windows files from Wine, only in 64 bits.";
     com = list "DLLs of Wine to register, for programs that look components up in the registry (COM).";
-    unixLibs = list "More of Wine's Unix libraries, without `.so`.";
-    dylibs = list "More macOS libraries that come with Wine.";
     nls = list "More of Wine's language tables, without `.nls`.";
     package = mkOption {
       type = types.package;
@@ -21,7 +19,7 @@ in
       default = if config.wine.full then full else pkgs.callPackage ../pkgs/wine-minimal.nix {
         wine = full;
         inherit (config.wine) enable32Bit;
-        parts = { inherit (config.wine) modules modules64 unixLibs dylibs nls; };
+        parts = { inherit (config.wine) modules modules64 nls; };
       };
       defaultText = "a small Wine with what the other options ask for";
     };

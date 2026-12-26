@@ -1,5 +1,5 @@
-# What Wine needs to start a program that has no windows, found by watching what it loads and
-# removing what isn't missed.
+# What Wine needs to start a program that has no windows, found by watching what it loads. What these
+# need in turn comes with them (wine_needs.py), so only the starting points are here.
 {
   modules = [
     # the core of Windows
@@ -17,11 +17,11 @@
     "wineboot.exe" "services.exe" "svchost.exe" "plugplay.exe" "winedevice.exe" "explorer.exe" "conhost.exe" "wevtsvc.dll" "shell32.dll"
     "ntoskrnl.exe" "mountmgr.sys" "nsiproxy.sys" "ndis.sys" "winebus.sys" "winehid.sys" "hidclass.sys" "hidparse.sys"
   ];
-  unixLibs = [ "ntdll" "win32u" "crypt32" "ws2_32" "dnsapi" "nsiproxy" "mountmgr" "winebus" "localspl" "secur32" ];
-  # FreeType is loaded at every start; without it Wine prints a warning each time.
-  dylibs = [
-    "libinotify.0.dylib" "libfreetype.6.dylib" "libpng16.16.dylib" "libz.1.dylib" "libbz2.1.0.dylib" "libbrotlidec.1.dylib" "libbrotlicommon.1.dylib"
-  ];
+  # Libraries of the Unix side that Wine does without, saying so where it matters
+  without = {
+    "libvulkan.1.dylib" = "3D graphics with Vulkan; 12 MB with MoltenVK, which it opens";
+    "libSDL2-2.0.0.dylib" = "game controllers";
+  };
   nls = [
     "locale" "sortdefault" "l_intl" "normidna" "normnfc" "normnfd" "normnfkc" "normnfkd"
     "c_437" "c_850" "c_1250" "c_1252" "c_10000" "c_20127" "c_28591"

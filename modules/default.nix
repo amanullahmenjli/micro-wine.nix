@@ -49,6 +49,9 @@ in
       inherit (config) program registry;
       inherit (config.wine) enable32Bit;
       com = map lib.toLower config.wine.com;
+      inherit (config) without;
+      disabled = lib.attrNames (lib.filterAttrs (_: v: v == "disabled") config.dlls);
+      orders = lib.filterAttrs (_: v: v == "native" || v == "builtin") config.dlls;
       dlls = lib.mapAttrs (_: map (file: "${file}")) (lib.filterAttrs (_: lib.isList) config.dlls);
       # to tell a DLL that the small Wine leaves out from one that no Wine has
       wine = "${config.wine.fullPath}/lib/wine";

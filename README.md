@@ -39,10 +39,11 @@ works too.
 | `files` | what is on the C: drive |
 | `registry` | the registry that each run starts with |
 | `dlls` | which version of a DLL to use |
+| `without` | what the program refers to and can do without, [with the reason](#what-the-build-checks) |
 | `user.name` | the Windows user (default `micro-wine`) |
 | `user.fromHost` | use the name of whoever runs it instead |
-| `wine.enable32Bit` | run 32-bit programs (15 MB more); the build says so when `program` is one |
-| `wine.modules`, `wine.modules64`, `wine.unixLibs`, `wine.dylibs`, `wine.nls` | more parts of Wine, such as `"cmd.exe"` for a program that runs commands |
+| `wine.enable32Bit` | run 32-bit programs (36 MB more); the build says so when `program` is one |
+| `wine.modules`, `wine.modules64`, `wine.nls` | more parts of Wine, such as `"cmd.exe"` for a program that runs commands. What they need comes with them |
 | `wine.com` | DLLs of Wine whose COM classes to register |
 | `wine.full` | all of Wine |
 
@@ -96,23 +97,43 @@ By name, without `.dll`:
 - Not every DLL works in Wine. Those of Windows' core (`kernel32`, `user32`, ...) and those that need
   a driver can't; the build refuses the former. One that has to be registered needs its registry
   entries too.
-- The build can't tell whether the DLL works, only what it needs; see below.
+- The build can't tell whether the DLL works, only [what it needs](#what-the-build-checks).
 
 ## What the build checks
 
-The build reads the program, the DLLs next to it that it uses and those in `dlls`, and warns about
+**The build fails if something that a package needs isn't there.** It reads every program and DLL on
+the C: drive that isn't Wine's, and looks for
 
-- DLLs that they can't start without, or that they load later, and that aren't there;
-- functions that they need and that a DLL doesn't have;
-- DLLs that their code loads itself, found by looking at the calls that do so. If the name in a call
-  isn't fixed, it shows the names of Windows' DLLs that are in the file;
-- COM classes of Windows whose names or numbers are in the file, which the program may use, or never.
+- DLLs that they need to start, load later, or load in their code (found with rizin, by the calls that
+  do so), and the functions that they and .NET programs call;
+- DLLs and COM classes of Windows that a file names without the code saying what for;
+- something that draws windows, for a program that has them, and 32-bit support for one that needs it.
 
-That includes the functions that .NET programs call. `wine.com = [ "msxml3.dll" ];` adds a DLL of Wine
-and registers its COM classes. Nix shows the warnings when it builds the package, not when it has it
-already.
+It prints what is missing, who needs it, and the lines that add what Wine has:
 
-It doesn't see names that come from somewhere else, such as a settings file.
+```
+micro-wine: what the program needs isn't all there:
+  dsound.dll: add to wine.modules
+      loaded in the code: app/player.dll
+To add what Wine has:
+  wine.modules = [ "dsound.dll" ];
+```
+
+A program can name what it never uses. Say so, with the reason:
+
+```nix
+without."dsound.dll" = "it plays no sound here";
+without."gdi32.dll!AlphaBlend" = "declared in the wrong DLL, never called";
+```
+
+The build also fails for an entry that nothing misses, so the list stays true.
+
+`wine.com = [ "msxml3.dll" ];` adds a DLL of Wine and registers its COM classes. What DLLs of Wine need
+in turn always comes with them.
+
+What it can't tell, it warns about: code that loads a DLL by a name that isn't in the file, and a
+program that is one of your own files (`bind`). It doesn't check which .NET assemblies a program needs,
+or whether a DLL does what it should.
 
 ## When it doesn't work
 

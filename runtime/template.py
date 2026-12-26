@@ -6,7 +6,7 @@ files to copy, the registry, and the list of files to bind.
 import json, os, re, shutil, sys, uuid
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from pe import Module, classes, registrations, rgs_entries  # noqa: E402
+from pe import Module, api_sets, classes, host_of, registrations, rgs_entries  # noqa: E402
 
 HOST_USER = "@host-user@"  # the launcher puts the real name in its place
 
@@ -317,97 +317,178 @@ def place_dlls(drive, dlls, enable32Bit):
     return placed
 
 
-def check_needs(drive, modules, folder, wine, hive):
-    """Warns about what programs and DLLs need and don't have. `modules` has them by what to call them,
-    `folder` is the program's, whose DLLs are checked with it."""
-    beside = {name.lower(): os.path.join(folder, name) for name in os.listdir(folder)}
-    exports, modules, seen, com = {}, dict(modules), set(), {}
-    # the DLLs next to the program that it loads, and those that they load
-    queue = [module for _, module in modules.values()]
-    while queue:
-        module = queue.pop()
-        for name in [*module.imports(), *module.later_imports(), *(a.lower() + ".dll" for a in module.net()[0])]:
-            if name in beside and name not in seen:
-                seen.add(name)
-                other = Module(beside[name])
-                if other.valid and not other.is_wines:
-                    modules[name] = (beside[name], other)
-                    queue.append(other)
-    for what, (path, module) in modules.items():
-        # (a .NET program can have the 32-bit form and run in 64 bits)
-        machine = "x86_64" if module.machine == "i386" and not module.needs_32_bits() else module.machine
-        if machine not in ARCHES:
+class Missing:
+    """What programs need and don't have, by a name under which the package can say that it does
+    without."""
+
+    def __init__(self, without):
+        self.without, self.found, self.used = {name.lower(): reason for name, reason in without.items()}, {}, set()
+
+    def add(self, name, who, why, how):
+        if name.lower() in self.without:
+            self.used.add(name.lower())
+        else:
+            self.found.setdefault((name, how), {}).setdefault(why, []).append(who)
+
+    def report(self):
+        unused = sorted(self.without.keys() - self.used)
+        if unused:
+            fail(f"`without` has {', '.join(unused)}, which nothing misses: remove it")
+        if not self.found:
+            return
+        lines, options = [], {}
+        for (name, how), reasons in self.found.items():
+            lines.append(f"  {name}: {how}")
+            for why, who in reasons.items():
+                lines.append(f"      {why}: {', '.join(who[:3])}{f' and {len(who) - 3} more' if len(who) > 3 else ''}")
+            option = re.search(r"wine\.(modules|com)$", how)
+            if option:
+                options.setdefault(option[1], []).append(name.removesuffix("!COM"))
+        lines = ["what the program needs isn't all there:", *lines]
+        if options:
+            lines += ["To add what Wine has:"] + [f"  wine.{option} = [ {' '.join(json.dumps(n) for n in names)} ];" for option, names in options.items()]
+        lines.append('What the program can do without goes in: without."name" = "the reason";')
+        # (as a message, since Nix cuts what a failed build printed)
+        tell("\n".join(lines))
+        fail(f"{len(self.found)} things that the program needs aren't there: see the list above, or `nix log`")
+
+
+def check_needs(drive, modules, folder, spec, hive):
+    """Fails if something that the files on the drive need isn't there: the program, what is in its
+    folder, and all else that isn't Wine's. `modules` has those that have a name of their own."""
+    wine = spec["wine"]
+    missing = Missing(spec["without"])
+    disabled = {name.lower() if "." in name else name.lower() + ".dll" for name in spec["disabled"]}
+    checked = dict(modules)
+    own = {os.path.realpath(path) for path, _ in modules.values()}
+    in_folder = lambda at: {name.lower(): os.path.join(at, name) for name in os.listdir(at)} if at and os.path.isdir(at) else {}
+    beside, anywhere = in_folder(folder), set()
+    bits = next((m for what, (_, m) in modules.items() if what == "program"), None)
+    for at, _, names in os.walk(drive.root, followlinks=True):
+        for name in names:
+            path = os.path.join(at, name)
+            if os.path.realpath(path) in own:
+                continue
+            module = Module(path)
+            if module.valid and not module.is_wines:
+                anywhere.add(name.lower())
+            # a DLL for the other kind of program can't be meant for this one
+            if module.valid and not module.is_wines and (not module.is_dll or bits is None or processor(module) == processor(bits) or is_net(module)):
+                checked[os.path.relpath(path, folder or drive.root) if path.startswith(f"{folder}{os.sep}") else os.path.relpath(path, drive.root)] = (path, module)
+
+    in_wine = lambda name, arch: os.path.exists(os.path.join(wine, f"{arch}-windows", name))
+    sets = api_sets(os.path.join(wine, "x86_64-windows", "apisetschema.dll"))
+    exports, com, untold = {}, {}, []
+    winsxs = {name.lower(): os.path.join(at, name) for at, _, names in os.walk(drive.find(["windows", "winsxs"]), followlinks=True) for name in names}
+    for what, (path, module) in checked.items():
+        arch = processor(module)
+        if arch not in ARCHES:
             continue
-        system = drive.find(["windows", ARCHES[machine][0]])
-        there = {name.lower(): os.path.join(system, name) for name in (os.listdir(system) if os.path.isdir(system) else [])}
-        # libraries of which Windows keeps several versions
-        for at, _, names in os.walk(drive.find(["windows", "winsxs"]), followlinks=True):
-            there.update({name.lower(): os.path.join(at, name) for name in names})
-        there.update(beside)
-        # (api-ms-win-... are only names, which Wine knows itself)
-        absent = lambda names: [n for n in dict.fromkeys(names) if n not in there and not n.startswith(("api-ms-", "ext-ms-"))]
-        in_wine = lambda name: os.path.exists(os.path.join(wine, f"{machine}-windows", name))
+        if arch == "i386" and not spec["enable32Bit"]:
+            missing.add(os.path.basename(path), what, "a 32-bit program", "set wine.enable32Bit = true")
+            continue
+        system = drive.find(["windows", ARCHES[arch][0]])
+        there = {name.lower(): os.path.join(system, name) for name in os.listdir(system)}
+        there = {name: at for name, at in {**winsxs, **there, **beside, **in_folder(os.path.dirname(path))}.items() if name not in disabled}
 
-        def tell(names, text):
-            known, unknown = [n for n in names if in_wine(n)], [n for n in names if not in_wine(n)]
-            if known:
-                warn(f"{what} {text} {', '.join(known)}, which the small Wine leaves out: add to wine.modules")
-            if unknown:
-                warn(f"{what} {text} {', '.join(unknown)}, which Wine doesn't have: add to dlls or files")
+        def need(names, why, by_path=False):
+            for name in dict.fromkeys(names):
+                host = host_of(name, sets)
+                # (code can load a DLL from any folder)
+                if by_path and host in anywhere and host not in disabled:
+                    continue
+                if host is None:
+                    missing.add(name, what, why, "Wine doesn't know this name")
+                elif host not in there:
+                    how = "it is disabled in `dlls`" if host in disabled else "add to wine.modules" if in_wine(host, arch) else "Wine doesn't have it: add to dlls or files"
+                    missing.add(host, what, why, how)
 
-        imports, later = module.imports(), module.later_imports()
-        native = module.net()[1]
-        if what != "program":
-            imports.pop("mscoree.dll", None)  # .NET itself, which the program has or not
-        if what == "program" and absent(n for n in imports if n == "mscoree.dll"):
-            warn("program is a .NET program, and there is no .NET for it")
-            there["mscoree.dll"], imports["mscoree.dll"] = "", []
-        tell(absent(imports), "can't start without" if what == "program" else "can't load without")
-        tell(absent([*later, *native]), "may later load")
-        if not module.is_wines:
-            # what the code loads itself; .NET and Visual Basic 6 do that in ways of their own
-            loaded, unknown = module.loads(path)
-            tell(absent(loaded), "loads, in its code,")
-            own_way = "DllFunctionCall" in imports.get("msvbvm60.dll", []) or any(f.startswith("LoadLibrary") for f in native.get("kernel32.dll", []))
-            if unknown or own_way:
-                known = {*imports, *later, *native, *loaded, "mscoree.dll"}
-                named = sorted(n for n in absent(module.mentions()) if n not in known and in_wine(n))
-                if named:
-                    warn(f"{what} also loads DLLs by names that aren't fixed. The file has {', '.join(named)}, which the small Wine leaves out: add to wine.modules if it's one of them")
+        imports, later, native = module.imports(), module.later_imports(), module.net()[1]
+        if "mscoree.dll" in imports and "mscoree.dll" not in there:
+            missing.add(".NET", what, "a .NET program", "add .NET Framework to files")
+        imports.pop("mscoree.dll", None) if is_net(module) else None
+        need(imports, "needed to start")
+        need(later, "loaded when it is first used")
+        need(native, "its functions are called")
+        if module.is_program_with_windows() and what == "program" and not any(name in there for name in ("winemac.drv", "winex11.drv", "winewayland.drv")):
+            missing.add("winemac.drv", what, "draws windows", "add to wine.modules")
+        if module.is_wines:
+            continue  # what these need is there with them
+
+        loaded, unknown = module.loads(path)
+        need(loaded, "loaded in the code", by_path=True)
+        # .NET and Visual Basic 6 load DLLs in ways of their own
+        own_way = "DllFunctionCall" in imports.get("msvbvm60.dll", []) or any(f.startswith("LoadLibrary") for f in native.get("kernel32.dll", []))
+        if unknown or own_way:
+            known = {*imports, *later, *native, *loaded, "mscoree.dll"}
+            named = [n for n in sorted(module.mentions()) if n not in known and n not in there and n not in anywhere and in_wine(n, arch)]
+            for name in named:
+                missing.add(name, what, "named in the file, which loads DLLs by names that aren't fixed", "add to wine.modules")
+            if unknown and not named:
+                untold.append(what)
 
         for name, functions in [*imports.items(), *native.items()]:
-            if there.get(name) and functions:
-                file = os.path.realpath(there[name])
-                if file not in exports:
-                    exports[file] = Module(file).exports()
-                # (.NET finds DrawText as DrawTextA or DrawTextW, and #5 by its number)
-                names = lambda f: [f] if name not in native else [int(f[1:])] if re.fullmatch(r"#\d+", f) else [f, f"{f}A", f"{f}W"]
-                missing = [str(f) for f in dict.fromkeys(functions) if not any(n in exports[file] for n in names(f))]
-                if missing:
-                    warn(f"{what} needs functions that {name} doesn't have: {', '.join(missing[:5])}{', ...' if len(missing) > 5 else ''}")
-
+            host = host_of(name, sets)
+            if not host or not there.get(host) or not functions:
+                continue
+            file = os.path.realpath(there[host])
+            if file not in exports:
+                exports[file] = Module(file).exports()
+            # (.NET finds DrawText as DrawTextA or DrawTextW, and #5 by its number)
+            names = lambda f: [f] if name not in native else [int(f[1:])] if re.fullmatch(r"#\d+", f) else [f, f"{f}A", f"{f}W"]
+            for function in dict.fromkeys(functions):
+                if not any(n in exports[file] for n in names(function)):
+                    missing.add(f"{host}!{function}", what, "called", f"this {host} doesn't have it")
 
         # COM classes, by their number or name in the file
-        if module.is_wines:
-            continue
-        if machine not in com:
-            known = list(classes(os.path.join(wine, f"{machine}-windows")))
-            com[machine] = {uuid.UUID(c).bytes_le: (c, n, d) for c, n, _, d in known}, {i.lower(): (c, n, d) for c, n, ids, d in known for i in ids}
-        by_number, by_name = com[machine]
-        used = [by_number[g] for g in module.guids() & by_number.keys()] + [by_name[w] for w in module.words() & by_name.keys()]
-        root = ["Software", "Classes"] + (["Wow6432Node"] if machine == "i386" else []) + ["CLSID"]
+        if arch not in com:
+            known = list(classes(os.path.join(wine, f"{arch}-windows")))
+            com[arch] = {uuid.UUID(c).bytes_le: (c, n, d) for c, n, _, d in known}, {i.lower(): (c, n, d) for c, n, ids, d in known for i in ids}
+        by_number, by_name = com[arch]
+        used = {by_number[g] for g in module.guids() & by_number.keys()} | {by_name[w] for w in module.words() & by_name.keys()}
+        root = ["Software", "Classes"] + (["Wow6432Node"] if arch == "i386" else []) + ["CLSID"]
         unregistered = {}
-        for clsid, name, dll in sorted(set(used)):
+        for clsid, name, dll in sorted(used):
             if not hive.find(*root, clsid):
                 unregistered.setdefault(dll, []).append(name)
-        if unregistered:
-            each = [f"{', '.join(names[:3])}{', ...' if len(names) > 3 else ''} ({dll})" for dll, names in unregistered.items()]
-            warn(f"{what} mentions COM classes that aren't registered: {'; '.join(each)}; add their DLLs to wine.com if it uses them")
+        for dll, names in unregistered.items():
+            missing.add(f"{dll}!COM", what, f"in the file: {', '.join(names[:3])}{', ...' if len(names) > 3 else ''}", f"add to wine.com")
+
+    if untold:
+        warn("these also load DLLs by names that can't be told from their code. All names of Windows' DLLs in them are there, but "
+             f"others wouldn't be noticed: {', '.join(untold)}")
+    missing.report()
+
+
+def processor(module):
+    # (a .NET program can have the 32-bit form and run in 64 bits)
+    return "x86_64" if module.machine == "i386" and not module.needs_32_bits() else module.machine
+
+
+def is_net(module):
+    return module.valid and module.directory(14) is not None
+
+
+def check_dlls(drive, spec):
+    """Fails if `dlls` chooses a version of a DLL that isn't there."""
+    for name, order in spec["orders"].items():
+        file = name.lower() if "." in name else name.lower() + ".dll"
+        paths = [drive.find(["windows", folder, file]) for folder, _ in ARCHES.values()]
+        paths += [os.path.join(at, n) for at, _, names in os.walk(drive.find(["windows", "winsxs"]), followlinks=True) for n in names if n.lower() == file]
+        found = [Module(p).is_wines for p in paths if os.path.isfile(p)]
+        if order == "native" and False not in found:
+            fail(f"dlls.\"{name}\" is \"native\", but there is no {file} that isn't Wine's: add it to files, or give it here")
+        if order == "builtin" and True not in found:
+            fail(f"dlls.\"{name}\" is \"builtin\", but the small Wine has no {file}: add it to wine.modules")
+
+
+def tell(message):
+    # (a form that Nix shows even when it doesn't show what a build prints)
+    print("@nix " + json.dumps({"action": "msg", "level": 0, "msg": f"micro-wine: {message}"}), file=sys.stderr)
 
 
 def warn(message):
-    # (a form that Nix shows even when it doesn't show what a build prints)
-    print("@nix " + json.dumps({"action": "msg", "level": 1, "msg": f"micro-wine: warning: {message}"}), file=sys.stderr)
+    tell(f"warning: {message}")
 
 
 # ---
@@ -438,13 +519,17 @@ def main():
         fail(f"program \"{spec['program']}\" isn't on the C: drive: is it in `files`?")
     if not bound and not spec["enable32Bit"] and Module(program).needs_32_bits():
         fail(f"program \"{spec['program']}\" is a 32-bit program: set wine.enable32Bit = true")
-    if not bound and Module(program).valid and not Module(program).is_wines:
-        modules = {"program": (program, Module(program)), **modules}
     machine, user = registry(spec["registry"])
     register(machine, user, drive, spec["com"])
     write_registry(machine, user, prefix)
-    check_needs(drive, modules, drive.root if bound else os.path.dirname(program), spec["wine"], machine)
-
+    check_dlls(drive, spec)
+    if bound:
+        warn("the program is one of your own files (`bind`), so the build can't check what it needs")
+    elif Module(program).valid:
+        modules = {"program": (program, Module(program)), **modules}
+    # (the folder of a program that comes with Windows isn't its own)
+    own = not bound and not os.path.relpath(program, drive.root).lower().startswith("windows" + os.sep)
+    check_needs(drive, modules, os.path.dirname(program) if own else None, spec, machine)
     dos = os.path.join(prefix, "dosdevices")
     os.mkdir(dos)
     os.symlink("../drive_c", os.path.join(dos, "c:"))

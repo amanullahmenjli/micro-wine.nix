@@ -6,6 +6,13 @@ let
   inherit (microWine) reg;
   cmd = module: microWine.mkApp { imports = [ module ]; pname = lib.mkDefault "cmd"; version = "1"; program = lib.mkDefault "windows/system32/cmd.exe"; wine.modules = [ "cmd.exe" "reg.exe" ]; };
 
+  full = (cmd { wine.full = true; }).config.wine.fullPath;
+  wineFile = arch: name: "${full}/lib/wine/${arch}-windows/${name}";
+  # one of Wine's files as if it weren't, changed by a sed command
+  foreign = arch: name: change: pkgs.runCommandLocal name { } ''
+    LC_ALL=C sed 's/Wine builtin DLL/Some foreign DLL/${lib.optionalString (change != "") "; ${change}"}' ${lib.escapeShellArg (wineFile arch name)} > $out
+  '';
+
   test = name: packages: script: pkgs.runCommandLocal "micro-wine-test-${name}" { nativeBuildInputs = packages; } ''
     export HOME=$PWD/home TMPDIR=$PWD/tmp; mkdir home tmp
     servers() { ls "/tmp/.wine-$(id -u)" 2>/dev/null | sort; }
@@ -203,47 +210,65 @@ time.sleep(5); os.killpg(p.pid, signal.SIGINT); print(p.wait(10))')"
   '';
 
   dlls = let
-    full = (cmd { wine.full = true; }).config.wine.fullPath + "/lib/wine";
-    template = module: (cmd module).template;
-    overrides = module: "${template module}/prefix/user.reg";
-  in test "dlls" [ (cmd { pname = "off"; dlls.shell32 = "disabled"; }) (cmd { }) ] ''
+    prefix = module: "${(cmd module).template}/prefix";
+  in test "dlls" [ (cmd { }) ] ''
     has() { is "$1" 1 "$(grep -cxF "$2" "$3" || true)"; }
-    both=${template { wine.enable32Bit = true; dlls.version = map (a: "${full}/${a}-windows/version.dll") [ "i386" "x86_64" ]; }}/prefix
+    both=${prefix { wine.enable32Bit = true; dlls.version = map (arch: wineFile arch "version.dll") [ "i386" "x86_64" ]; }}
     is "each file goes where its bits belong" "x86_64 i386" "$(for d in system32 syswow64; do readlink $both/drive_c/windows/$d/version.dll | sed 's,.*wine/,,; s,-windows.*,,'; done | xargs)"
     has "a file is used instead of Wine's" '"version"="native"' $both/user.reg
     has "also when it is loaded by its path" '"*version"="native"' $both/user.reg
-    has "native" '"mscoree"="native"' ${overrides { dlls."MSCOREE.dll" = "native"; }}
-    has "builtin" '"mscoree"="builtin"' ${overrides { dlls.mscoree = "builtin"; }}
-    has "disabled" '"mscoree"=""' ${overrides { dlls.mscoree = "disabled"; }}
-    is "a program that needs a disabled DLL" fails "$(off /c echo hi >/dev/null 2>&1 && echo runs || echo fails)"
-    is "and without" runs "$(cmd /c echo hi >/dev/null 2>&1 && echo runs || echo fails)"
+    has "native" '"mscoree"="native"' ${prefix { dlls."MSCOREE.dll" = "native"; files."windows/system32/mscoree.dll" = foreign "x86_64" "version.dll" ""; }}/user.reg
+    has "builtin" '"version"="builtin"' ${prefix { dlls.version = "builtin"; }}/user.reg
+    has "disabled" '"mscoree"=""' ${prefix { dlls.mscoree = "disabled"; }}/user.reg
   '';
 
-  # the warnings are for whoever builds a package; look at what the build prints
-  dll-imports = let
-    full = (cmd { wine.full = true; }).config.wine.fullPath + "/lib/wine/x86_64-windows";
-    spec = module: (cmd module).config.spec;
-  in pkgs.runCommandLocal "micro-wine-test-dll-imports" { nativeBuildInputs = [ pkgs.python3Minimal pkgs.rizin ]; } ''
-    export HOME=$PWD
-    build() { python3 -I ${../runtime}/template.py $1 $2 2>&1; }
-    build ${spec { dlls.comdlg32 = "${full}/comdlg32.dll"; }} a > log
-    grep -F 'dlls.\"comdlg32\" (64 bits) can'"'"'t load without comctl32.dll, which the small Wine leaves out: add to wine.modules' log
-    build ${spec { dlls.comdlg32 = pkgs.runCommandLocal "comdlg32.dll" { } "LC_ALL=C sed s/comctl32.dll/nowhere1.dll/g ${lib.escapeShellArg "${full}/comdlg32.dll"} > $out"; }} b > log
-    grep -F 'load without nowhere1.dll, which Wine doesn' log
-    build ${spec { dlls.comdlg32 = "${full}/comdlg32.dll"; dlls.comctl32 = "${full}/comctl32.dll"; }} c > log
-    if grep 'comctl32.dll, which' log; then exit 1; fi
-    build ${spec { dlls.shell32 = "${full}/shell32.dll"; }} d > log
-    grep -F 'may later load' log | grep gdiplus.dll
-    build ${spec { dlls.comdlg32 = pkgs.runCommandLocal "comdlg32.dll" { } "LC_ALL=C sed s/GetClientRect/GetNobodyRect/g ${lib.escapeShellArg "${full}/comdlg32.dll"} > $out"; }} e > log
-    grep -F 'needs functions that user32.dll doesn' log | grep GetNobodyRect
-    # DLLs that load another in their code, as if they weren't Wine's
-    build ${spec { wine.enable32Bit = true; dlls.activeds = map (arch: pkgs.runCommandLocal "activeds.dll" { } "LC_ALL=C sed 's/Wine builtin DLL/Some builtin DLL/' ${lib.escapeShellArg "${dirOf full}/${arch}/activeds.dll"} > $out") [ "x86_64-windows" "i386-windows" ]; }} h > log
-    for bits in 64 32; do grep -F "($bits bits) loads, in its code, atl100.dll" log; done
-    build ${spec { dlls.qcap = "${full}/qcap.dll"; }} f > log
-    if grep mentions log; then exit 1; fi
-    # the same as a DLL that isn't Wine's
-    build ${spec { dlls.qcap = pkgs.runCommandLocal "qcap.dll" { } "LC_ALL=C sed 's/Wine builtin DLL/Some builtin DLL/' ${lib.escapeShellArg "${full}/qcap.dll"} > $out"; }} g > log
-    grep -F "mentions COM classes that aren't registered" log | grep -F '(quartz.dll)'
+  # Every way in which something that is needed can be missing makes the build fail, and says what.
+  needs = let
+    program = file: { program = "app/${file}"; files."app/${file}" = foreign "x86_64" file ""; };
+    cases = [
+      { words = [ "ddraw.dll: add to wine.modules" "needed to start" ]; module.dlls.amstream = foreign "x86_64" "amstream.dll" ""; }
+      { words = [ "nowhe.dll: Wine doesn't have it: add to dlls or files" ]; module.dlls.amstream = foreign "x86_64" "amstream.dll" "s/ddraw[.]dll/nowhe.dll/g"; }
+      { words = [ "winhttp.dll: add to wine.modules" "loaded when it is first used" ]; module.dlls.hnetcfg = foreign "x86_64" "hnetcfg.dll" ""; }
+      { words = [ "dsound.dll: add to wine.modules" "loaded in the code" ]; module.dlls.mcicda = foreign "x86_64" "mcicda.dll" ""; }
+      { words = [ "user32.dll!GetNobodyRect: this user32.dll doesn't have it" ]; module.dlls.comdlg32 = foreign "x86_64" "comdlg32.dll" "s/GetClientRect/GetNobodyRect/g"; }
+      # one for 32 bits, of which only that half is missing
+      { words = [ "ddraw.dll: add to wine.modules" ]; module = { wine.enable32Bit = true; dlls.amstream = foreign "i386" "amstream.dll" ""; }; }
+      # switched off, though it is there
+      { words = [ "dsound.dll: it is disabled in `dlls`" ]; module = { wine.modules = [ "dsound.dll" ]; dlls = { dsound = "disabled"; mcicda = foreign "x86_64" "mcicda.dll" ""; }; }; }
+      # a program with windows, and nothing to draw them
+      { words = [ "winemac.drv: add to wine.modules" ]; module = program "view.exe"; }
+      # a DLL in the program's folder that nothing refers to, as plugins are
+      { words = [ "ddraw.dll: add to wine.modules" "needed to start: plugins/filter.dll" ]; module = lib.recursiveUpdate (program "whoami.exe") { files."app/plugins/filter.dll" = foreign "x86_64" "amstream.dll" ""; }; }
+      { words = [ "helper.exe: set wine.enable32Bit" ]; module = lib.recursiveUpdate (program "whoami.exe") { files."app/helper.exe" = foreign "i386" "whoami.exe" ""; }; }
+      # COM classes
+      { words = [ "quartz.dll!COM: add to wine.com" ]; module.dlls.qcap = foreign "x86_64" "qcap.dll" ""; }
+      # what `dlls` and `without` say has to be true
+      { words = [ "there is no mscoree.dll that isn't Wine's" ]; module.dlls.mscoree = "native"; }
+      { words = [ "the small Wine has no mscoree.dll" ]; module.dlls.mscoree = "builtin"; }
+      { words = [ "`without` has ddraw.dll, which nothing misses" ]; module.without."ddraw.dll" = "no need"; }
+    ];
+    log = module: "${pkgs.testers.testBuildFailure (cmd module).template}/testBuildFailure.log";
+  in pkgs.runCommandLocal "micro-wine-test-needs" { } ''
+    has() { grep -qF -- "$2" $1 || { echo "FAILED: no \"$2\" in:"; cat $1; exit 1; }; echo "ok: $2"; }
+    ${lib.concatMapStrings (case: lib.concatMapStrings (words: "has ${log case.module} ${lib.escapeShellArg words}\n") case.words) cases}
+    # and with what it asks for, or a reason, it builds
+    ls ${(cmd { dlls.mcicda = foreign "x86_64" "mcicda.dll" ""; wine.modules = [ "dsound.dll" ]; }).template}
+    ls ${(cmd { dlls.mcicda = foreign "x86_64" "mcicda.dll" ""; without."dsound.dll" = "it plays no sound"; }).template}
+    ls ${(cmd (program "whoami.exe")).template} ${(cmd (lib.recursiveUpdate (program "view.exe") { wine.modules = [ "winemac.drv" ]; })).template}
+    touch $out
+  '';
+
+  # The small Wine is complete: nothing in it needs what isn't there.
+  complete = let wine = (cmd { wine.enable32Bit = true; }).wine; in pkgs.runCommandLocal "micro-wine-test-complete" { nativeBuildInputs = [ pkgs.python3Minimal ]; } ''
+    python3 -I - ${pkgs.callPackage ../pkgs/wine-needs.nix { wine = wine.full; }} ${wine} <<'EOF'
+    import json, os, sys
+    needs, wine = json.load(open(sys.argv[1])), sys.argv[2]
+    for arch in ("x86_64-windows", "i386-windows"):
+        there = {n.lower() for n in os.listdir(f"{wine}/lib/wine/{arch}")}
+        missing = {n: m for n in there if (m := [d for d in needs[arch][n] if d not in there])}
+        assert not missing, missing
+    assert "libgnutls.30.dylib" in os.listdir(f"{wine}/lib")
+    EOF
     touch $out
   '';
   dll-core = pkgs.runCommandLocal "micro-wine-test-dll-core" { ok = !(builtins.tryEval (cmd { dlls.KERNEL32 = "native"; }).template.drvPath).success; } ''
