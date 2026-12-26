@@ -226,11 +226,15 @@ time.sleep(5); os.killpg(p.pid, signal.SIGINT); print(p.wait(10))')"
   in pkgs.runCommandLocal "micro-wine-test-dll-imports" { nativeBuildInputs = [ pkgs.python3Minimal ]; } ''
     build() { python3 -I ${../runtime/template.py} $1 $2 2>&1; }
     build ${spec { dlls.comdlg32 = "${full}/comdlg32.dll"; }} a > log
-    grep -F 'dlls.\"comdlg32\" (64 bits) needs comctl32.dll, which the small Wine leaves out: add to wine.modules' log
+    grep -F 'dlls.\"comdlg32\" (64 bits) can'"'"'t load without comctl32.dll, which the small Wine leaves out: add to wine.modules' log
     build ${spec { dlls.comdlg32 = pkgs.runCommandLocal "comdlg32.dll" { } "LC_ALL=C sed s/comctl32.dll/nowhere1.dll/g ${lib.escapeShellArg "${full}/comdlg32.dll"} > $out"; }} b > log
-    grep -F 'needs nowhere1.dll, which Wine doesn' log
+    grep -F 'load without nowhere1.dll, which Wine doesn' log
     build ${spec { dlls.comdlg32 = "${full}/comdlg32.dll"; dlls.comctl32 = "${full}/comctl32.dll"; }} c > log
-    if [ -s log ]; then exit 1; fi
+    if grep 'comctl32.dll, which' log; then exit 1; fi
+    build ${spec { dlls.shell32 = "${full}/shell32.dll"; }} d > log
+    grep -F 'may later load' log | grep gdiplus.dll
+    build ${spec { dlls.comdlg32 = pkgs.runCommandLocal "comdlg32.dll" { } "LC_ALL=C sed s/GetClientRect/GetNobodyRect/g ${lib.escapeShellArg "${full}/comdlg32.dll"} > $out"; }} e > log
+    grep -F 'needs functions that user32.dll doesn' log | grep GetNobodyRect
     touch $out
   '';
   dll-core = pkgs.runCommandLocal "micro-wine-test-dll-core" { ok = !(builtins.tryEval (cmd { dlls.KERNEL32 = "native"; }).template.drvPath).success; } ''

@@ -7,7 +7,7 @@
     "user32.dll" "win32u.dll" "gdi32.dll" "imm32.dll" "version.dll" "shlwapi.dll" "shcore.dll" "userenv.dll" "psapi.dll" "mpr.dll" "apphelp.dll"
     "ole32.dll" "oleaut32.dll" "combase.dll" "coml2.dll" "setupapi.dll" "cfgmgr32.dll" "winspool.drv"
     # cryptography and network
-    "bcrypt.dll" "bcryptprimitives.dll" "cryptbase.dll" "crypt32.dll" "ncrypt.dll" "rsaenh.dll" "ws2_32.dll" "dnsapi.dll" "iphlpapi.dll" "nsi.dll" "wininet.dll"
+    "bcrypt.dll" "bcryptprimitives.dll" "cryptbase.dll" "crypt32.dll" "cryptsp.dll" "ncrypt.dll" "rsaenh.dll" "secur32.dll" "ws2_32.dll" "dnsapi.dll" "iphlpapi.dll" "nsi.dll" "wininet.dll"
   ];
   # runs 32-bit programs, for which `modules` are also there in 32 bits (Wine starts them with start.exe)
   wow64 = [ "start.exe" "wow64.dll" "wow64cpu.dll" "wow64win.dll" ];

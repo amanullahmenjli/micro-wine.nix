@@ -95,7 +95,20 @@ By name, without `.dll`:
 - Not every DLL works in Wine. Those of Windows' core (`kernel32`, `user32`, ...) and those that need
   a driver can't; the build refuses the former. One that has to be registered needs its registry
   entries too.
-- The build warns when a DLL needs another that isn't there. It can't tell whether it works.
+- The build can't tell whether the DLL works, only what it needs; see below.
+
+## What the build checks
+
+The build reads the program, the DLLs next to it that it uses and those in `dlls`, and warns about
+
+- DLLs that they can't start without, or that they load later, and that aren't there;
+- functions that they need and that a DLL doesn't have;
+- other DLLs of Windows whose names are in the file and that aren't there. The program may load those
+  by itself, or never.
+
+It doesn't see names that a program puts together while it runs, components that it finds through the
+registry (COM), or what a .NET program calls. Nix shows the warnings when it builds the package, not
+when it has it already.
 
 ## When it doesn't work
 
