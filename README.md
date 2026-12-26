@@ -23,7 +23,8 @@ Wine folder of its own, made of links into the Nix store, and deletes it at the 
 ```
 
 Arguments, input, output, exit codes and Ctrl-C work as for any command, and Wine's own messages are
-off. macOS only for now (Apple Silicon needs Rosetta).
+off. It needs a Mac with Apple Silicon and
+Rosetta for now.
 
 ## Options
 
