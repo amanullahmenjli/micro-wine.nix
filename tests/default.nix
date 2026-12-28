@@ -278,10 +278,12 @@ time.sleep(5); os.killpg(p.pid, signal.SIGINT); print(p.wait(10))')"
   display = let
     app = cmd { pname = "reg"; program = "windows/system32/reg.exe"; features = [ "display" ]; wine.enable32Bit = true; };
   in test "display" [ app ] ''
-    value() { reg query "$1" /v $2 | text | sed -n "s/^ *$2 *REG_[A-Z]* *//p"; }
+    value() { reg query "$1" /v "$2" | text | sed -n "s/^ *$2 *REG_[A-Z]* *//p"; }
     prefix=${app.template}/prefix; wine=${app.config.wine.path}
     is "the driver" 2 "$(ls $wine/lib/wine/*/winemac.drv | wc -l | xargs)"
     is "fonts" yes "$([ -e $wine/share/wine/fonts/marlett.ttf ] && echo yes)"
+    is "Segoe UI" segoeui.ttf "$(value 'HKLM\Software\Microsoft\Windows NT\CurrentVersion\Fonts' 'Segoe UI (TrueType)')"
+    test -f "$prefix/drive_c/windows/Fonts/segoeui.ttf"
     is "newer window controls, in 64 and 32 bits" "x86_64 i386" "$(for a in amd64 x86; do readlink $prefix/drive_c/windows/winsxs/''${a}_microsoft.windows.common-controls_*/comctl32.dll | sed -n 's,.*wine/\(.*\)-windows/comctl32_v6.dll,\1,p'; done | xargs)"
     is "their manifests" 2 "$(grep -l 'processorArchitecture="\(amd64\|x86\)"' $prefix/drive_c/windows/winsxs/manifests/*common-controls* | wc -l | xargs)"
     is "smooth text" 2 "$(value 'HKCU\Control Panel\Desktop' FontSmoothing)"
@@ -313,6 +315,27 @@ time.sleep(5); os.killpg(p.pid, signal.SIGINT); print(p.wait(10))')"
     python3 -I test.py ${../runtime} ${pkgs.callPackage ../pkgs/windows-10-theme.nix { wine = pkgs.callPackage ../pkgs/wine.nix { }; }}
     touch $out
   '';
+  font-set = pkgs.runCommandLocal "micro-wine-test-font-set" {
+    ok = !(builtins.tryEval (cmd {
+      features = [ "display" ];
+      display.fonts.sets = [ "nope" ];
+    }).template.drvPath).success;
+  } ''
+    [ -n "$ok" ] && touch $out
+  '';
+  font-include = let
+    app = cmd {
+      features = [ "display" ];
+      display.fonts.include = [ "segoeui.ttf" "tahoma.ttf" ];
+    };
+  in test "font-include" [ app ] ''
+    prefix=${app.template}/prefix
+    count=$(ls "$prefix/drive_c/windows/Fonts" | wc -l | tr -d ' ')
+    is "only the chosen files" 2 "$count"
+    test -f "$prefix/drive_c/windows/Fonts/segoeui.ttf"
+    test ! -f "$prefix/drive_c/windows/Fonts/arial.ttf"
+  '';
+
   no-feature = pkgs.runCommandLocal "micro-wine-test-no-feature" { ok = !(builtins.tryEval (cmd { features = [ "none" ]; }).template.drvPath).success; } ''
     [ -n "$ok" ] && touch $out
   '';

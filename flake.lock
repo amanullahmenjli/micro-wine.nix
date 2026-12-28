@@ -16,9 +16,26 @@
         "type": "github"
       }
     },
+    "nixpkgs-windows-fonts": {
+      "locked": {
+        "lastModified": 1794840919,
+        "narHash": "sha256-hERW1HgsDG2warV2KcALYCF5jnjlFsnBqZh1ezRkwV4=",
+        "owner": "NixOS",
+        "repo": "nixpkgs",
+        "rev": "9e62830bec315e451f28536672fe44e136bdae46",
+        "type": "github"
+      },
+      "original": {
+        "owner": "NixOS",
+        "repo": "nixpkgs",
+        "rev": "9e62830bec315e451f28536672fe44e136bdae46",
+        "type": "github"
+      }
+    },
     "root": {
       "inputs": {
-        "nixpkgs": "nixpkgs"
+        "nixpkgs": "nixpkgs",
+        "nixpkgs-windows-fonts": "nixpkgs-windows-fonts"
       }
     }
   },

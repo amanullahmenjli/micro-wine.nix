@@ -48,6 +48,9 @@ works too.
 | `wine.com` | DLLs of Wine whose COM classes to register |
 | `wine.fonts` | Wine's own fonts, for programs that draw text without a window (`"display"` has them) |
 | `wine.full` | all of Wine |
+| `display.fonts.sets` | with `"display"`: which `windows11-fonts` groups (default: `[ "default" ]`) |
+| `display.fonts.include` | only these `.ttf`/`.ttc` names from those groups (default: all of them) |
+| `display.fonts.exclude` | names to leave out |
 
 ### features
 
@@ -56,10 +59,24 @@ The name says what the program needs, and the package gets what does that on the
 
 | | |
 |---|---|
-| `"display"` | windows on the screen (25 MB) |
+| `"display"` | windows on the screen (size depends on fonts; see below) |
 
 `features = [ "display" ];` has the driver that draws windows (Mac only, for now), fonts, smooth text
-(ClearType), the look of Windows 10's window controls, and sharp windows on Retina screens. Only programs that
+(ClearType), Microsoft's fonts from nixpkgs [`windows11-fonts`](https://github.com/NixOS/nixpkgs/pull/588621)
+(unfree: `allowUnfree` is on in the micro-wine flake), the look of Windows 10's window controls, and sharp
+windows on Retina screens. By default only the `default` group is installed (~70 MB of fonts). The groups
+match that package's outputs: `default`, `japanese`, `korean`, `sea`, `thai`, `zh_cn`, `zh_tw`, `other`.
+
+```nix
+features = [ "display" ];
+display.fonts.sets = [ "default" "zh_cn" ];
+display.fonts.include = [
+  "segoeui.ttf" "segoeuib.ttf" "segoeuii.ttf" "segoeuisl.ttf" "seguisb.ttf"
+  "tahoma.ttf" "tahomabd.ttf" "micross.ttf" "arial.ttf"
+  "msyh.ttc" "msyhbd.ttc"
+];
+display.fonts.exclude = [ "comic.ttf" ];
+``` Only programs that
 say that they support it are sharp there; others are enlarged, as in Windows. To make a program draw at
 full resolution though it doesn't say so (some then get their sizes wrong):
 

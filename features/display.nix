@@ -4,7 +4,18 @@
 { config, lib, pkgs, ... }:
 
 let
+  inherit (lib) mkOption types;
   system = pkgs.stdenv.hostPlatform;
+  fontCfg = config.display.fonts;
+  fontBundle = pkgs.callPackage ../pkgs/windows-font-bundle.nix {
+    windows11-fonts = pkgs.windows11-fonts;
+    inherit (fontCfg) sets include exclude;
+  };
+  fontRegistry = pkgs.callPackage ../pkgs/windows-font-registry.nix { windows11Fonts = fontBundle; };
+  windowsFontRegistry = builtins.fromJSON (builtins.readFile "${fontRegistry}/registry.json");
+  windowsFontFiles = lib.genAttrs (builtins.attrNames (builtins.readDir "${fontBundle}/share/fonts/truetype")) (
+    name: { source = "${fontBundle}/share/fonts/truetype/${name}"; }
+  );
   driver =
     # it uses the Mac's own libraries only
     if system.isDarwin then {
@@ -31,11 +42,51 @@ let
   oldNames = font: lib.mapAttrs' (name: number: lib.nameValuePair "${font} ${name},${toString number}" "${font},${toString number}") charsets;
 in
 {
+  options.display = {
+    fonts = {
+      sets = mkOption {
+        type = types.listOf types.str;
+        default = [ "default" ];
+        example = [
+          "default"
+          "zh_cn"
+        ];
+        description = ''
+          Which `windows11-fonts` groups to take files from: `default`, `japanese`, `korean`,
+          `sea`, `thai`, `zh_cn`, `zh_tw`, `other` (the same names as that package's outputs).
+        '';
+      };
+      include = mkOption {
+        type = types.nullOr (types.listOf types.str);
+        default = null;
+        example = [
+          "segoeui.ttf"
+          "tahoma.ttf"
+          "arial.ttf"
+        ];
+        description = ''
+          When set, only these file names from the chosen `display.fonts.sets` are installed.
+          Comparison ignores case. The build fails if a name isn't in any selected set.
+        '';
+      };
+      exclude = mkOption {
+        type = types.listOf types.str;
+        default = [ ];
+        example = [ "comic.ttf" "comicbd.ttf" ];
+        description = ''
+          Font file names to leave out after `display.fonts.sets` and `display.fonts.include`.
+          Comparison ignores case.
+        '';
+      };
+    };
+  };
+
   config = lib.mkIf (lib.elem "display" config.features) {
     # (comctl32_v6 is the newer kind of the window controls)
     wine.modules = driver.modules ++ [ "comctl32_v6.dll" "uxtheme.dll" ];
     wine.fonts = true;
-    files.${theme}.source = lib.mkDefault (pkgs.callPackage ../pkgs/windows-10-theme.nix { wine = pkgs.callPackage ../pkgs/wine.nix { }; });
+    files = lib.mapAttrs' (path: spec: lib.nameValuePair "windows/Fonts/${path}" spec) windowsFontFiles
+      // { ${theme}.source = lib.mkDefault (pkgs.callPackage ../pkgs/windows-10-theme.nix { wine = pkgs.callPackage ../pkgs/wine.nix { }; }); };
 
     registry = lib.mkMerge [
       driver.registry
@@ -52,6 +103,7 @@ in
           ThemeActive = "1"; LoadedBefore = "1"; ColorName = "Blue"; SizeName = "NormalSize";
           DllName = "C:\\${lib.replaceStrings [ "/" ] [ "\\" ] theme}";
         };
+        HKLM.Software.Microsoft."Windows NT".CurrentVersion.Fonts = lib.mapAttrs (_: lib.mkDefault) windowsFontRegistry;
         HKLM.Software.Microsoft."Windows NT".CurrentVersion.FontSubstitutes = lib.mapAttrs (_: lib.mkDefault) ({
           # (the first were made of pixels, which can't be smooth or grow with the screen)
           "MS Sans Serif" = "Microsoft Sans Serif";
@@ -63,10 +115,8 @@ in
           "Helv" = "Microsoft Sans Serif";
           "Helvetica" = "Arial";
           "MS Shell Dlg" = "Tahoma";
-          "MS Shell Dlg 2" = "Tahoma";
+          "MS Shell Dlg 2" = "Segoe UI";
           "Times" = "Times New Roman";
-          # the font of Windows 10, which Wine doesn't have
-          "Segoe UI" = "Tahoma";
         } // oldNames "Arial" // oldNames "Courier New" // oldNames "Times New Roman");
       }
     ];
