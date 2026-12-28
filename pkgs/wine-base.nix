@@ -3,7 +3,7 @@
 {
   modules = [
     # the core of Windows
-    "ntdll.dll" "kernel32.dll" "kernelbase.dll" "advapi32.dll" "sechost.dll" "rpcrt4.dll" "ucrtbase.dll" "msvcrt.dll" "msvcp_win.dll"
+    "ntdll.dll" "apisetschema.dll" "kernel32.dll" "kernelbase.dll" "advapi32.dll" "sechost.dll" "rpcrt4.dll" "ucrtbase.dll" "msvcrt.dll" "msvcp_win.dll"
     "user32.dll" "win32u.dll" "gdi32.dll" "imm32.dll" "version.dll" "shlwapi.dll" "shcore.dll" "userenv.dll" "psapi.dll" "mpr.dll" "apphelp.dll"
     "ole32.dll" "oleaut32.dll" "combase.dll" "coml2.dll" "setupapi.dll" "cfgmgr32.dll" "winspool.drv"
     # cryptography and network

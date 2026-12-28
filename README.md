@@ -38,6 +38,7 @@ works too.
 | `program` | what to start, as a path on the C: drive |
 | `files` | what is on the C: drive |
 | `registry` | the registry that each run starts with |
+| `features` | [what takes more than a DLL of Wine](#features), such as `"display"` |
 | `dlls` | which version of a DLL to use |
 | `without` | what the program refers to and can do without, [with the reason](#what-the-build-checks) |
 | `user.name` | the Windows user (default `micro-wine`) |
@@ -45,7 +46,37 @@ works too.
 | `wine.enable32Bit` | run 32-bit programs (36 MB more); the build says so when `program` is one |
 | `wine.modules`, `wine.modules64`, `wine.nls` | more parts of Wine, such as `"cmd.exe"` for a program that runs commands. What they need comes with them |
 | `wine.com` | DLLs of Wine whose COM classes to register |
+| `wine.fonts` | Wine's own fonts, for programs that draw text without a window (`"display"` has them) |
 | `wine.full` | all of Wine |
+
+### features
+
+What a program needs and what takes more than a DLL: other files, settings, libraries of the system.
+The name says what the program needs, and the package gets what does that on the system it is for.
+
+| | |
+|---|---|
+| `"display"` | windows on the screen (25 MB) |
+
+`features = [ "display" ];` has the driver that draws windows (Mac only, for now), fonts, smooth text
+(ClearType), the look of Windows 10's window controls, and sharp windows on Retina screens. Only programs that
+say that they support it are sharp there; others are enlarged, as in Windows. To make a program draw at
+full resolution though it doesn't say so (some then get their sizes wrong):
+
+```nix
+registry.HKLM.Software.Microsoft."Windows NT".CurrentVersion."Image File Execution Options"."Program.exe".dpiAwareness = 1;
+```
+
+The look is a theme of Windows 10, which the build rewrites in the form of Windows XP's: Wine reads only
+that one. `runtime/theme.py` does it, and has been tried with this theme only. For Wine's own look
+(the system's colors stay those of Windows 10), pass a function to `mkApp`, `{ config, ... }: { ... }`, with:
+
+```nix
+files."windows/resources/themes/aero/aero.msstyles".source = "${config.wine.path}/lib/wine/x86_64-windows/aero.msstyles";
+wine.modules = [ "aero.msstyles" ];
+```
+
+Each file in `features/` is one: a module that applies when `features` has its name.
 
 ### files
 
@@ -107,15 +138,15 @@ the C: drive that isn't Wine's, and looks for
 - DLLs that they need to start, load later, or load in their code (found with rizin, by the calls that
   do so), and the functions that they and .NET programs call;
 - DLLs and COM classes of Windows that a file names without the code saying what for;
-- something that draws windows, for a program that has them, and 32-bit support for one that needs it.
+- the `"display"` feature, for programs that have windows, and 32-bit support for one that needs it.
 
-It prints what is missing, who needs it, and the lines that add what Wine has:
+It prints what is missing, who needs it, and the lines that add it:
 
 ```
 micro-wine: what the program needs isn't all there:
   dsound.dll: add to wine.modules
       loaded in the code: app/player.dll
-To add what Wine has:
+To add what there is:
   wine.modules = [ "dsound.dll" ];
 ```
 

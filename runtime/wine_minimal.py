@@ -63,6 +63,11 @@ def main():
         copy(os.path.join(root, "bin", name), os.path.join(out, "bin", name))
     for name in parts["nls"]:
         copy(os.path.join(root, "share", "wine", "nls", f"{name}.nls"), os.path.join(out, "share", "wine", "nls", f"{name}.nls"))
+    if parts["fonts"]:
+        # (the others are pictures of letters in a few sizes, which can't be smooth or grow with the screen)
+        for name in os.listdir(os.path.join(root, "share", "wine", "fonts")):
+            if name.endswith(".ttf"):
+                copy(os.path.join(root, "share", "wine", "fonts", name), os.path.join(out, "share", "wine", "fonts", name))
     copy(os.path.join(root, "share", "wine", "wine.inf"), os.path.join(out, "share", "wine", "wine.inf"))
 
 

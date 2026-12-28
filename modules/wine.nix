@@ -13,13 +13,14 @@ in
     modules64 = list "More Windows files from Wine, only in 64 bits.";
     com = list "DLLs of Wine to register, for programs that look components up in the registry (COM).";
     nls = list "More of Wine's language tables, without `.nls`.";
+    fonts = mkOption { type = types.bool; default = false; description = "Wine's own fonts, for programs that draw text. The \"display\" feature has them."; };
     package = mkOption {
       type = types.package;
       description = "The Wine to use.";
       default = if config.wine.full then full else pkgs.callPackage ../pkgs/wine-minimal.nix {
         wine = full;
         inherit (config.wine) enable32Bit;
-        parts = { inherit (config.wine) modules modules64 nls; };
+        parts = { inherit (config.wine) modules modules64 nls fonts; };
       };
       defaultText = "a small Wine with what the other options ask for";
     };

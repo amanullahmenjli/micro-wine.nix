@@ -235,8 +235,12 @@ class Module:
         wide = re.findall(rb"(?:[\w.]\0){5,}", self.data, re.A)
         return {w.decode("ascii").lower() for w in plain} | {w.replace(b"\0", b"").decode("ascii").lower() for w in wide}
 
-    def resources(self, kind):
-        """The resources of a type that has a name."""
+    def resources(self, kind, called=None):
+        """The resources of a type (its name or number), all of them or those with a name."""
+        return (data for name, data in self.numbered_resources(kind) if called in (None, name))
+
+    def numbered_resources(self, kind):
+        """The same, each with its name or number."""
         root = self.directory(2)
         if root is None:
             return
@@ -251,10 +255,10 @@ class Module:
 
         for name, types in entries(root):
             if name == kind:
-                for _, names in entries(types):
+                for own_name, names in entries(types):
                     for _, leaf in entries(names):
                         start = self.offset(self.number(leaf, 4))
-                        yield self.data[start : start + self.number(leaf + 4, 4)]
+                        yield own_name, self.data[start : start + self.number(leaf + 4, 4)]
 
 
 # The columns of the metadata tables up to AssemblyRef: a size, a heap (Strings, GUID, Blob), or a row

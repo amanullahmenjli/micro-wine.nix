@@ -236,7 +236,9 @@ time.sleep(5); os.killpg(p.pid, signal.SIGINT); print(p.wait(10))')"
       # switched off, though it is there
       { words = [ "dsound.dll: it is disabled in `dlls`" ]; module = { wine.modules = [ "dsound.dll" ]; dlls = { dsound = "disabled"; mcicda = foreign "x86_64" "mcicda.dll" ""; }; }; }
       # a program with windows, and nothing to draw them
-      { words = [ "winemac.drv: add to wine.modules" ]; module = program "view.exe"; }
+      { words = [ "display: add to features" "has windows: program" "features = [" ]; module = program "view.exe"; }
+      # also when it is one that the program can start
+      { words = [ "display: add to features" "has windows: view.exe" ]; module = lib.recursiveUpdate (program "whoami.exe") { files."app/view.exe" = foreign "x86_64" "view.exe" ""; }; }
       # a DLL in the program's folder that nothing refers to, as plugins are
       { words = [ "ddraw.dll: add to wine.modules" "needed to start: plugins/filter.dll" ]; module = lib.recursiveUpdate (program "whoami.exe") { files."app/plugins/filter.dll" = foreign "x86_64" "amstream.dll" ""; }; }
       { words = [ "helper.exe: set wine.enable32Bit" ]; module = lib.recursiveUpdate (program "whoami.exe") { files."app/helper.exe" = foreign "i386" "whoami.exe" ""; }; }
@@ -254,7 +256,7 @@ time.sleep(5); os.killpg(p.pid, signal.SIGINT); print(p.wait(10))')"
     # and with what it asks for, or a reason, it builds
     ls ${(cmd { dlls.mcicda = foreign "x86_64" "mcicda.dll" ""; wine.modules = [ "dsound.dll" ]; }).template}
     ls ${(cmd { dlls.mcicda = foreign "x86_64" "mcicda.dll" ""; without."dsound.dll" = "it plays no sound"; }).template}
-    ls ${(cmd (program "whoami.exe")).template} ${(cmd (lib.recursiveUpdate (program "view.exe") { wine.modules = [ "winemac.drv" ]; })).template}
+    ls ${(cmd (program "whoami.exe")).template} ${(cmd (lib.recursiveUpdate (program "view.exe") { features = [ "display" ]; })).template}
     touch $out
   '';
 
@@ -267,10 +269,54 @@ time.sleep(5); os.killpg(p.pid, signal.SIGINT); print(p.wait(10))')"
         there = {n.lower() for n in os.listdir(f"{wine}/lib/wine/{arch}")}
         missing = {n: m for n in there if (m := [d for d in needs[arch][n] if d not in there])}
         assert not missing, missing
+    assert "apisetschema.dll" in there # (what DLLs with names like api-ms-win-core-file-l1-1-0 stand for)
     assert "libgnutls.30.dylib" in os.listdir(f"{wine}/lib")
     EOF
     touch $out
   '';
+  # (the programs of a build can't open windows on the Mac's screen)
+  display = let
+    app = cmd { pname = "reg"; program = "windows/system32/reg.exe"; features = [ "display" ]; wine.enable32Bit = true; };
+  in test "display" [ app ] ''
+    value() { reg query "$1" /v $2 | text | sed -n "s/^ *$2 *REG_[A-Z]* *//p"; }
+    prefix=${app.template}/prefix; wine=${app.config.wine.path}
+    is "the driver" 2 "$(ls $wine/lib/wine/*/winemac.drv | wc -l | xargs)"
+    is "fonts" yes "$([ -e $wine/share/wine/fonts/marlett.ttf ] && echo yes)"
+    is "newer window controls, in 64 and 32 bits" "x86_64 i386" "$(for a in amd64 x86; do readlink $prefix/drive_c/windows/winsxs/''${a}_microsoft.windows.common-controls_*/comctl32.dll | sed -n 's,.*wine/\(.*\)-windows/comctl32_v6.dll,\1,p'; done | xargs)"
+    is "their manifests" 2 "$(grep -l 'processorArchitecture="\(amd64\|x86\)"' $prefix/drive_c/windows/winsxs/manifests/*common-controls* | wc -l | xargs)"
+    is "smooth text" 2 "$(value 'HKCU\Control Panel\Desktop' FontSmoothing)"
+    # by the screens that the Mac has
+    for scale in 2:0xc0 1:0x60; do
+      sed "s,/usr/bin/osascript .*Factor))',echo ''${scale%:*}," ${app}/bin/reg > reg; chmod +x reg; grep -q "echo ''${scale%:*}" reg
+      PATH=$PWD:$PATH; hash -r
+      is "dots per inch at ''${scale%:*}00 %" ''${scale#*:} "$(value 'HKCU\Control Panel\Desktop' LogPixels)"
+    done
+  '';
+  # every picture that the theme's text names is there, for the controls that programs have
+  theme = pkgs.runCommandLocal "micro-wine-test-theme" { nativeBuildInputs = [ pkgs.python3 ]; } ''
+    cat > test.py <<'EOF'
+    import re, sys
+    sys.path.insert(0, sys.argv[1])
+    from pe import Module
+    theme = Module(sys.argv[2])
+    assert next(theme.resources("PACKTHEM_VERSION")) == b"\3\0"
+    text = next(theme.resources("TEXTFILE", "THEME_INI")).decode("utf-16-le")
+    pictures = {name for name, _ in theme.numbered_resources(2)}
+    named = {name.replace(".", "_").upper() for name in re.findall(r"IMAGEFILE\d? = (\S+)", text)}
+    assert named == pictures, named ^ pictures
+    parts = {part.lower() for part in re.findall(r"^\[(.*?)[\](]", text, re.M)}
+    wanted = {"button.pushbutton", "button.checkbox", "button.radiobutton", "button.groupbox", "edit.edittext", "combobox.dropdownbutton",
+              "scrollbar.arrowbtn", "scrollbar.thumbbtnvert", "tab.tabitem", "header.headeritem", "progress.fill", "trackbar.thumbbottom",
+              "explorer::listview.listitem", "treeview.glyph", "spin.up", "toolbar.button", "tooltip.standard", "status.gripper"}
+    assert wanted <= parts, wanted - parts
+    EOF
+    python3 -I test.py ${../runtime} ${pkgs.callPackage ../pkgs/windows-10-theme.nix { wine = pkgs.callPackage ../pkgs/wine.nix { }; }}
+    touch $out
+  '';
+  no-feature = pkgs.runCommandLocal "micro-wine-test-no-feature" { ok = !(builtins.tryEval (cmd { features = [ "none" ]; }).template.drvPath).success; } ''
+    [ -n "$ok" ] && touch $out
+  '';
+
   dll-core = pkgs.runCommandLocal "micro-wine-test-dll-core" { ok = !(builtins.tryEval (cmd { dlls.KERNEL32 = "native"; }).template.drvPath).success; } ''
     [ -n "$ok" ] && touch $out
   '';

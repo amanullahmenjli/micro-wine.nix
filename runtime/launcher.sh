@@ -6,6 +6,7 @@ name=@name@
 wine=@wine@
 template=@template@
 user=@user@
+retina=@retina@ # whether to ask if the Mac has a Retina screen
 bin=@coreutils@/bin
 
 say() { printf '%s: %s\n' "$name" "$1" >&2; }
@@ -112,6 +113,9 @@ trap 'stop 130' INT
 trap 'stop 143' TERM
 trap 'stop 129' HUP
 
+if [ -n "$retina" ]; then
+    exec 3< <(/usr/bin/osascript -l JavaScript -e 'ObjC.import("AppKit"); Math.max(...$.NSScreen.screens.js.map(s => s.backingScaleFactor))' 2>/dev/null)
+fi
 tmp=${TMPDIR:-/tmp}
 prefix=$("$bin/mktemp" -d "${tmp%/}/micro-wine.XXXXXX") || exit
 "$bin/cp" -R "$template/prefix/." "$prefix/" && "$bin/chmod" -R u+w "$prefix" || exit
@@ -120,6 +124,11 @@ if [ -d "$prefix/drive_c/users/@host-user@" ]; then
     "$bin/mv" "$prefix/drive_c/users/@host-user@" "$prefix/drive_c/users/$user" || exit
 fi
 each_bind bind || exit
+if [ -n "$retina" ]; then
+    read -r retina <&3; exec 3<&-
+    # programs are then to draw at 96 dots per inch instead of 192
+    [ "$retina" != 1 ] || @sed@/bin/sed -i 's/^"LogPixels"=dword:000000c0$/"LogPixels"=dword:00000060/' "$prefix/user.reg" "$prefix/system.reg" || exit
+fi
 
 unset WINEARCH WINELOADER WINESERVER WINEDLLPATH WINEDLLOVERRIDES WINEUSERNAME
 export WINEPREFIX=$prefix WINEDEBUG=${WINEDEBUG:--all} MVK_CONFIG_LOG_LEVEL=${MVK_CONFIG_LOG_LEVEL:-0}

@@ -317,6 +317,32 @@ def place_dlls(drive, dlls, enable32Bit):
     return placed
 
 
+def place_assemblies(drive):
+    """Wine's DLLs that programs can ask for in a version of their own, by a manifest, such as the
+    window controls in the style of Windows XP and later. Windows keeps those in winsxs."""
+    for arch, (folder, _) in ARCHES.items():
+        system = drive.find(["windows", folder])
+        for name in sorted(os.listdir(system)) if os.path.isdir(system) else []:
+            module = Module(os.path.join(system, name)) if name.lower().endswith(".dll") else None
+            if module is None or not module.valid or not module.is_wines:
+                continue
+            for manifest in module.resources(24, "WINE_MANIFEST"):
+                processor = {"x86_64": "amd64", "i386": "x86"}[arch]
+                text = manifest.decode("utf-8").replace('processorArchitecture=""', f'processorArchitecture="{processor}"')
+                identity = dict(re.findall(r'(\w+)="([^"]*)"', re.search(r"<assemblyIdentity[^>]*>", text)[0]))
+                full = f"{processor}_{identity['name']}_{identity['publicKeyToken']}_{identity['version']}_none_deadbeef".lower()
+                manifests = drive.open(["windows", "winsxs", "manifests"])
+                if os.path.lexists(drive.entry(manifests, f"{full}.manifest")):
+                    continue  # the package has its own
+                files = re.findall(r'<file name="([^"]+)"', text)
+                for file in files:
+                    source = os.path.join(system, name if len(files) == 1 else file)
+                    if os.path.exists(source):
+                        drive.place(f"windows/winsxs/{full}/{file}", source=os.path.realpath(source))
+                with open(os.path.join(manifests, f"{full}.manifest"), "w", encoding="utf-8") as f:
+                    f.write(text)
+
+
 class Missing:
     """What programs need and don't have, by a name under which the package can say that it does
     without."""
@@ -341,12 +367,12 @@ class Missing:
             lines.append(f"  {name}: {how}")
             for why, who in reasons.items():
                 lines.append(f"      {why}: {', '.join(who[:3])}{f' and {len(who) - 3} more' if len(who) > 3 else ''}")
-            option = re.search(r"wine\.(modules|com)$", how)
+            option = re.search(r"(wine\.modules|wine\.com|features)$", how)
             if option:
                 options.setdefault(option[1], []).append(name.removesuffix("!COM"))
         lines = ["what the program needs isn't all there:", *lines]
         if options:
-            lines += ["To add what Wine has:"] + [f"  wine.{option} = [ {' '.join(json.dumps(n) for n in names)} ];" for option, names in options.items()]
+            lines += ["To add what there is:"] + [f"  {option} = [ {' '.join(json.dumps(n) for n in names)} ];" for option, names in options.items()]
         lines.append('What the program can do without goes in: without."name" = "the reason";')
         # (as a message, since Nix cuts what a failed build printed)
         tell("\n".join(lines))
@@ -410,8 +436,8 @@ def check_needs(drive, modules, folder, spec, hive):
         need(imports, "needed to start")
         need(later, "loaded when it is first used")
         need(native, "its functions are called")
-        if module.is_program_with_windows() and what == "program" and not any(name in there for name in ("winemac.drv", "winex11.drv", "winewayland.drv")):
-            missing.add("winemac.drv", what, "draws windows", "add to wine.modules")
+        if module.is_program_with_windows() and not spec["display"]:
+            missing.add("display", what, "has windows", "add to features")
         if module.is_wines:
             continue  # what these need is there with them
 
@@ -507,6 +533,7 @@ def main():
     for path, file in sorted(spec["files"].items(), key=lambda f: (len(drive.parts(f[0])), f[0])):
         drive.place(path, **file)
     modules = place_dlls(drive, spec["dlls"], spec["enable32Bit"])
+    place_assemblies(drive)
     for path in ("windows/temp", "%APPDATA%", "%LOCALAPPDATA%"):
         names = drive.parts(path)
         if not any(tuple(n.lower() for n in names[:i]) in drive.binds for i in range(1, len(names) + 1)):

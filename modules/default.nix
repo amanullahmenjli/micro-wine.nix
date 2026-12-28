@@ -16,9 +16,11 @@ let
       substitute ${../runtime/launcher.sh} $out/bin/${lib.escapeShellArg runtimeName} \
         --subst-var-by bash ${pkgs.bashNonInteractive} \
         --subst-var-by coreutils ${pkgs.coreutils} \
+        --subst-var-by sed ${pkgs.gnused} \
         --subst-var-by name ${quoted runtimeName} \
         --subst-var-by wine ${quoted config.wine.path} \
         --subst-var-by template ${config.template} \
+        --subst-var-by retina ${quoted (if lib.elem "display" config.features && pkgs.stdenv.hostPlatform.isDarwin then "yes" else "")} \
         --subst-var-by user ${quoted (if config.user.fromHost then "" else config.user.name)}
       chmod +x $out/bin/${lib.escapeShellArg runtimeName}
       ${pkgs.bash}/bin/bash -n $out/bin/${lib.escapeShellArg runtimeName}
@@ -26,7 +28,7 @@ let
   userIsSet = options.user.name.highestPrio < (lib.mkOptionDefault null).priority;
 in
 {
-  imports = [ ./dlls.nix ./files.nix ./registry.nix ./user.nix ./wine.nix ];
+  imports = [ ../features ./dlls.nix ./files.nix ./registry.nix ./user.nix ./wine.nix ];
 
   options = {
     pname = mkOption { type = types.str; description = "Name of the package, and of its command."; };
@@ -48,6 +50,7 @@ in
     spec = pkgs.writeText "${config.pname}-spec.json" (builtins.toJSON {
       inherit (config) program registry;
       inherit (config.wine) enable32Bit;
+      display = lib.elem "display" config.features;
       com = map lib.toLower config.wine.com;
       inherit (config) without;
       disabled = lib.attrNames (lib.filterAttrs (_: v: v == "disabled") config.dlls);
