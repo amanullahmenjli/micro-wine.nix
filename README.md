@@ -5,7 +5,7 @@ Wine folder of its own, made of links into the Nix store, and deletes it at the 
 
 ```nix
 {
-  inputs.micro-wine.url = "git+file:///path/to/micro-wine.nix";
+  inputs.micro-wine.url = "git+https://codeberg.org/amanullahmenjli/micro-wine.nix";
 
   outputs = { micro-wine, ... }: {
     packages.aarch64-darwin.default = micro-wine.lib.aarch64-darwin.mkApp {
