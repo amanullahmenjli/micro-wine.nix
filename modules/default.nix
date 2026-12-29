@@ -16,11 +16,13 @@ let
       substitute ${../runtime/launcher.sh} $out/bin/${lib.escapeShellArg runtimeName} \
         --subst-var-by bash ${pkgs.bashNonInteractive} \
         --subst-var-by coreutils ${pkgs.coreutils} \
+        --subst-var-by awk ${pkgs.gawk} \
         --subst-var-by sed ${pkgs.gnused} \
         --subst-var-by name ${quoted runtimeName} \
         --subst-var-by wine ${quoted config.wine.path} \
         --subst-var-by template ${config.template} \
         --subst-var-by retina ${quoted (if lib.elem "display" config.features && pkgs.stdenv.hostPlatform.isDarwin then "yes" else "")} \
+        --subst-var-by displayScale ${if lib.elem "display" config.features then lib.escapeShellArg (toString config.display.scale) else "1"} \
         --subst-var-by user ${quoted (if config.user.fromHost then "" else config.user.name)}
       chmod +x $out/bin/${lib.escapeShellArg runtimeName}
       ${pkgs.bash}/bin/bash -n $out/bin/${lib.escapeShellArg runtimeName}

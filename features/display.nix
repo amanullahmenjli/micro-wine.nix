@@ -43,6 +43,15 @@ let
 in
 {
   options.display = {
+    scale = mkOption {
+      type = types.float;
+      default = 1.0;
+      example = 1.25;
+      description = ''
+        Multiplies the screen's dots per inch after the Mac's pixel density is read at start
+        (96 on a 1× screen, 192 on Retina). Try `1.25` if the UI still feels small on a MacBook.
+      '';
+    };
     fonts = {
       sets = mkOption {
         type = types.listOf types.str;

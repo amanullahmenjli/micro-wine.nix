@@ -33,11 +33,31 @@
     # micro-wine.lib.${system}.mkApp { ... }
     lib = forAll (pkgs: import ./lib {inherit pkgs;});
 
-    packages = forAll (pkgs: {
-      wine = pkgs.callPackage ./pkgs/wine.nix {};
-      wine-needs = pkgs.callPackage ./pkgs/wine-needs.nix {wine = pkgs.callPackage ./pkgs/wine.nix {};};
-      wine-minimal = pkgs.callPackage ./pkgs/wine-minimal.nix {wine = pkgs.callPackage ./pkgs/wine.nix {};};
-    });
+    packages = forAll (pkgs:
+      let
+        microWine = import ./lib {inherit pkgs;};
+      in {
+        wine = pkgs.callPackage ./pkgs/wine.nix {};
+        wine-needs = pkgs.callPackage ./pkgs/wine-needs.nix {wine = pkgs.callPackage ./pkgs/wine.nix {};};
+        wine-minimal = pkgs.callPackage ./pkgs/wine-minimal.nix {wine = pkgs.callPackage ./pkgs/wine.nix {};};
+        # for checking the look of `display`; Audio tab needs mmdevapi and the CoreAudio driver
+        winecfg = microWine.mkApp {
+          pname = "winecfg";
+          version = "0";
+          program = "windows/system32/winecfg.exe";
+          features = [ "display" ];
+          display.scale = 1.25;
+          wine.enable32Bit = true;
+          wine.modules = [
+            "winecfg.exe"
+            "mmdevapi.dll"
+            "dsound.dll"
+            "msacm32.drv" # wavemapper for winmm (Test Sound / PlaySound)
+            "imaadp32.acm" # the test sound is IMA ADPCM
+          ];
+          wine.com = [ "mmdevapi.dll" ];
+        };
+      });
 
     checks = forAll (pkgs:
       import ./tests {

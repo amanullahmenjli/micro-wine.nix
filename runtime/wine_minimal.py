@@ -40,18 +40,27 @@ def main():
     if parts["enable32Bit"]:
         chosen["x86_64-windows"] += lower(parts["wow64"])
         chosen["i386-windows"] = lower(parts["modules"])
+    # DLLs whose Unix driver isn't a matching `something.drv` in the Windows folder (e.g. CoreAudio).
+    unix_drivers = {"mmdevapi.dll": ["winecoreaudio.so"], "dsound.dll": ["winecoreaudio.so"]}
+    # winmm hard-codes wavemapper -> msacm32.drv (see dlls/winmm/lolvldrv.c); winmm.dll alone is not enough.
+    winmm_extras = {"winmm.dll": ["msacm32.drv"]}
     stems = set()
     for arch, names in chosen.items():
         folder = os.path.join(root, "lib", "wine", arch)
         real = {name.lower(): name for name in os.listdir(folder)}
         # (a few parts exist for 64 bits only)
         names = [n for n in names if arch == "x86_64-windows" or n in real]
+        for mod in list(names):
+            names += lower(winmm_extras.get(mod, []))
         for name in closed(names, needs[arch], arch):
             copy(os.path.join(folder, real[name]), os.path.join(out, "lib", "wine", arch, real[name]))
             stems.add(name.rpartition(".")[0])
 
+    extra_unix = {so for names in chosen.values() for mod in names for so in unix_drivers.get(mod, [])}
     # the half of a DLL that is on the Unix side, and what that needs
-    unix = ["wine"] + sorted(name for name in needs["unix"] if name.endswith(".so") and name[:-3] in stems)
+    unix = ["wine"] + sorted(
+        {name for name in needs["unix"] if name.endswith(".so") and name[:-3] in stems} | extra_unix
+    )
     libraries = {name: [n for n in needed if n not in left_out] for name, needed in needs["unix"].items()}
     for name in closed(unix + ["wineserver"], libraries, "Unix"):
         if name in unix:

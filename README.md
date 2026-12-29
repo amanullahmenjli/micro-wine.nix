@@ -51,6 +51,7 @@ works too.
 | `display.fonts.sets` | with `"display"`: which `windows11-fonts` groups (default: `[ "default" ]`) |
 | `display.fonts.include` | only these `.ttf`/`.ttc` names from those groups (default: all of them) |
 | `display.fonts.exclude` | names to leave out |
+| `display.scale` | multiply DPI after Retina detection (`1.25` if the UI feels small) |
 
 ### features
 

@@ -7,7 +7,9 @@ wine=@wine@
 template=@template@
 user=@user@
 retina=@retina@ # whether to ask if the Mac has a Retina screen
+displayScale=@displayScale@
 bin=@coreutils@/bin
+awk=@awk@/bin/awk
 
 say() { printf '%s: %s\n' "$name" "$1" >&2; }
 
@@ -125,9 +127,11 @@ if [ -d "$prefix/drive_c/users/@host-user@" ]; then
 fi
 each_bind bind || exit
 if [ -n "$retina" ]; then
-    read -r retina <&3; exec 3<&-
-    # programs are then to draw at 96 dots per inch instead of 192
-    [ "$retina" != 1 ] || @sed@/bin/sed -i 's/^"LogPixels"=dword:000000c0$/"LogPixels"=dword:00000060/' "$prefix/user.reg" "$prefix/system.reg" || exit
+    read -r backing <&3; exec 3<&-
+    # 96 dpi at 1×, 192 at Retina (2×), then display.scale (e.g. 1.25 → 240 on Retina)
+    pixels=$("$awk" -v b="$backing" -v s="$displayScale" 'BEGIN { printf "%d", int(96*((b+0)>1?2:1)*s+0.5) }')
+    hex=$("$bin/printf" %08x "$pixels")
+    @sed@/bin/sed -i "s/^\"LogPixels\"=dword:[0-9a-f]*$/\"LogPixels\"=dword:$hex/" "$prefix/user.reg" "$prefix/system.reg" || exit
 fi
 
 unset WINEARCH WINELOADER WINESERVER WINEDLLPATH WINEDLLOVERRIDES WINEUSERNAME

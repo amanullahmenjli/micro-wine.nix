@@ -38,6 +38,11 @@ in
   config.wine.com = [ "ole32.dll" "oleaut32.dll" "rsaenh.dll" ];
   # Wine starts batch files with these
   config.wine.modules64 = lib.mkIf (builtins.match ".*[.]([bB][aA][tT]|[cC][mM][dD])" config.program != null) [ "start.exe" "cmd.exe" ];
+  # sound codecs (.acm) are found through Drivers32, under the names that Wine's wine.inf gives them
+  config.registry.HKLM.Software.Microsoft."Windows NT".CurrentVersion.Drivers32 = let
+    names = { "imaadp32.acm" = "imaadpcm"; "msadp32.acm" = "msadpcm"; "msg711.acm" = "msg711"; "l3codeca.acm" = "l3acm"; "msgsm32.acm" = "msgsm610"; };
+    codecs = lib.filter (name: lib.hasSuffix ".acm" name) (map lib.toLower (config.wine.modules ++ config.wine.modules64));
+  in lib.listToAttrs (map (name: lib.nameValuePair "msacm.${names.${name} or (lib.removeSuffix ".acm" name)}" name) codecs);
   config.wine.fullPath = let wine = config.wine.package.full or config.wine.package; in lib.removeSuffix "/" "${wine}/${wine.root or ""}";
   config.wine.path = lib.removeSuffix "/" "${config.wine.package}/${config.wine.package.root or ""}";
 }
