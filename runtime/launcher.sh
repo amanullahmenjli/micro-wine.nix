@@ -138,6 +138,9 @@ unset WINEARCH WINELOADER WINESERVER WINEDLLPATH WINEDLLOVERRIDES WINEUSERNAME
 export WINEPREFIX=$prefix WINEDEBUG=${WINEDEBUG:--all} MVK_CONFIG_LOG_LEVEL=${MVK_CONFIG_LOG_LEVEL:-0}
 
 program=$(< "$template/program")
+# Wine starts the program in the folder that it is started in (template.py says which)
+folder=$(< "$template/folder")
+cd "$prefix/drive_c/${folder//@host-user@/$user}" || exit
 # in the background, so that a signal is handled right away; with <&0, as it would lose its input
 USER=$user "$wine/bin/wine" "${program//@host-user@/$user}" "$@" <&0 &
 child=$!

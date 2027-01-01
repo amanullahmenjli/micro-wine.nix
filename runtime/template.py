@@ -508,6 +508,18 @@ def check_dlls(drive, spec):
             fail(f"dlls.\"{name}\" is \"builtin\", but the small Wine has no {file}: add it to wine.modules")
 
 
+def start_folder(drive, program, bound):
+    """The folder that the program starts in, relative to C:, as Windows does it: its own, so that it
+    finds the files that it opens without a path. It is a real folder of the Wine folder (Wine only
+    knows a current folder that is on a drive), unless it is one of yours: then C:\\."""
+    if bound:
+        return ""
+    folder = os.path.dirname(program)
+    names = drive.parts(os.path.relpath(folder, drive.root)) if folder != drive.root else []
+    drive.open(names)
+    return "/".join(names)
+
+
 def tell(message):
     # (a form that Nix shows even when it doesn't show what a build prints)
     print("@nix " + json.dumps({"action": "msg", "level": 0, "msg": f"micro-wine: {message}"}), file=sys.stderr)
@@ -546,6 +558,7 @@ def main():
         fail(f"program \"{spec['program']}\" isn't on the C: drive: is it in `files`?")
     if not bound and not spec["enable32Bit"] and Module(program).needs_32_bits():
         fail(f"program \"{spec['program']}\" is a 32-bit program: set wine.enable32Bit = true")
+    folder = start_folder(drive, program, bound)
     machine, user = registry(spec["registry"])
     register(machine, user, drive, spec["com"])
     write_registry(machine, user, prefix)
@@ -559,12 +572,14 @@ def main():
     check_needs(drive, modules, os.path.dirname(program) if own else None, spec, machine)
     dos = os.path.join(prefix, "dosdevices")
     os.mkdir(dos)
+    # C: only: no Z:, so the program doesn't see the rest of the Mac
     os.symlink("../drive_c", os.path.join(dos, "c:"))
-    os.symlink("/", os.path.join(dos, "z:"))
     with open(os.path.join(prefix, ".update-timestamp"), "w") as f:
         f.write("disable\n")  # keep Wine from filling the folder with its defaults
     with open(os.path.join(out, "program"), "w") as f:
         f.write("C:\\" + os.path.relpath(program, drive.root).replace("/", "\\"))
+    with open(os.path.join(out, "folder"), "w") as f:
+        f.write(folder)
     with open(os.path.join(out, "binds"), "w") as f:
         for fields in drive.binds.values():
             f.write("\t".join(field or "-" for field in fields) + "\n")

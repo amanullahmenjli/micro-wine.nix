@@ -23,7 +23,10 @@ Wine folder of its own, made of links into the Nix store, and deletes it at the 
 ```
 
 Arguments, input, output, exit codes and Ctrl-C work as for any command, and Wine's own messages are
-off. It needs a Mac with Apple Silicon and
+off. The program sees only its C: drive: there is no Z: with the rest of the Mac, so your files reach
+it through `files` (`bind`). It starts in its own folder, as on Windows, so it finds the files that it
+opens without a path; for that, the build makes that folder a real one, of links to its files (or
+`C:\` when the folder is one of yours). It needs a Mac with Apple Silicon and
 Rosetta for now.
 
 ## Options
