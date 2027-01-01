@@ -25,6 +25,9 @@ let
     touch $out
   '';
 
+  # a folder with a program in it, as a package has it
+  inApp = pkgs.runCommandLocal "in-app" { } "mkdir $out; cp ${lib.escapeShellArg (wineFile "x86_64" "cmd.exe")} $out/cmd.exe; cp ${./app/Read.txt} $out/Read.txt";
+
   # a package that must not build, with a message that has these words
   refuses = name: words: module: pkgs.runCommandLocal "micro-wine-test-${name}" { failed = pkgs.testers.testBuildFailure (cmd module).template; } ''
     grep -F ${lib.escapeShellArg words} $failed/testBuildFailure.log
@@ -32,7 +35,7 @@ let
   '';
 in
 {
-  process = test "process" [ (cmd { }) pkgs.python3Minimal ] ''
+  process = test "process" [ (cmd { }) (cmd { pname = "own"; program = "app/cmd.exe"; files."app" = inApp; }) (cmd { pname = "yours"; program = "app/cmd.exe"; files."app" = { source = inApp; bind = "$HOME/app"; }; }) pkgs.python3Minimal ] ''
     is "output" hello "$(cmd /c echo hello | text)"
     is "nothing on stderr" "" "$(cmd /c echo hello 2>&1 >/dev/null)"
     is "standard error" oops "$(cmd /c 'echo oops>&2' 2>&1 >/dev/null | text)"
@@ -42,7 +45,11 @@ in
       is "exit code ''${pair%:*}" ''${pair#*:} $code
     done
     is "arguments stay apart" '"a b" c\d' "$(cmd /c echo 'a b' 'c\d' | text)"
-    is "the current folder is the host's" "Z:$(pwd -P | tr / '\\')" "$(cmd /c cd | text)"
+    is "it starts in its own folder" 'C:\windows\system32' "$(cmd /c cd | text)"
+    is "a folder from the Nix store too" 'C:\app' "$(own /c cd | text)"
+    is "so a file opens without its path" "from the package" "$(own /c type Read.txt | text)"
+    is "and C:\ when the folder is yours" 'C:\' "$(yours /c cd | text)"
+    is "there is no Z: with the rest of the Mac" no "$(cmd /c 'if exist Z:\ (echo yes) else (echo no)' | text)"
     is "the environment is passed on" yes "$(FROM_HOST=yes cmd /c 'echo %FROM_HOST%' | text)"
     is "a WINEPREFIX of the host isn't used" "" "$(WINEPREFIX=$PWD/other WINEARCH=win32 cmd /c echo hi >/dev/null; ls -d other 2>/dev/null)"
 
